@@ -65,12 +65,16 @@ cluster:
   services_cidr: 10.96.0.0/16
   pods_cidr: 10.244.0.0/16         # somente FLANNEL_OVERLAY
 
+# A chave (np1) identifica o pool para a ferramenta; 'name' é o nome exibido no OCI
+# (padrão: <cluster>-<chave>; pode ser alterado depois sem recriar o pool).
+# Os valores abaixo são o mínimo funcional: aumente conforme a carga.
 node_pools:
-  general:
+  np1:
+    name: dev-oke-np1
     shape: VM.Standard.E5.Flex
-    ocpus: 2
-    memory_gbs: 16
-    size: 3
+    ocpus: 1                       # 1 OCPU = 2 vCPUs
+    memory_gbs: 8
+    size: 1                        # 3 ou mais para alta disponibilidade entre ADs
     availability_domains: []       # vazio = todos os ADs da região; aceita 1, 2, 3
     max_pods_per_node: 31          # somente OCI_VCN_IP_NATIVE
     labels: { pool: general }

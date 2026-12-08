@@ -167,8 +167,12 @@ def _diff(r: Resource, snap: Snapshot, resolve, findings: Findings) -> List[str]
                 "upgrade de cluster está fora do escopo desta ferramenta"
             )
     elif r.kind == "node_pool":
+        changes = []
+        if r.name != snap.name:
+            changes.append(f"nome: {snap.name} -> {r.name}")
         if a["size"] != s.get("size"):
-            return [f"size: {s.get('size')} -> {a['size']}"]
+            changes.append(f"size: {s.get('size')} -> {a['size']}")
+        return changes
     return []
 
 

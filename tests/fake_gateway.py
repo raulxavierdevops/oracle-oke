@@ -139,6 +139,7 @@ class FakeGateway(CloudGateway):
             obj["attrs"]["security_list_ids"] = attrs["security_list_ids"]
         elif kind == "node_pool":
             obj["attrs"]["size"] = attrs["size"]
+            obj["name"] = attrs.get("name") or obj["name"]
         else:
             raise OkeFoundationError(f"update não suportado: {kind}")
 

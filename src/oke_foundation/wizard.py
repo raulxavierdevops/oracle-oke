@@ -461,26 +461,29 @@ class Wizard:
         if not self.cfg["cluster"].get("enabled"):
             return
         p.section(9, "Node pool")
-        name = p.ask("Nome do node pool", "pool1",
-                     validate=lambda n: None if re.match(r"^[a-z][a-z0-9-]{0,30}$", n) else "Minúsculos, dígitos ou '-'")
+        p.info("Os padrões são o mínimo funcional (1 node, 1 OCPU, 8 GB); ajuste conforme a carga.")
+        name = p.ask("Nome do node pool", f"{self.cfg['cluster']['name']}-np1",
+                     validate=lambda n: None if len(n) <= 255 else "Até 255 caracteres")
         available = set(self.gw.node_shapes())
         options = [(f"{s}: {d}", s) for s, d in RECOMMENDED_SHAPES if not available or s in available]
         options.append(("Outro (digitar)", None))
         shape = p.choose("Shape dos nodes:", options) or p.ask(
             "Shape", validate=lambda s: None if not available or s in available else "Shape não suportado pelo OKE na região"
         )
-        pool: Dict[str, Any] = {"shape": shape}
+        pool: Dict[str, Any] = {"name": name, "shape": shape}
         if shape.endswith(".Flex"):
-            pool["ocpus"] = _number(p.ask("OCPUs por node", "2", validate=_positive))
-            pool["memory_gbs"] = _number(p.ask("Memória (GB) por node", "16", validate=_positive))
-        pool["size"] = int(p.ask("Quantidade de nodes (distribuídos entre os ADs)", "3",
+            pool["ocpus"] = _number(p.ask("OCPUs por node (1 OCPU = 2 vCPUs)", "1", validate=_positive))
+            pool["memory_gbs"] = _number(p.ask("Memória (GB) por node", "8", validate=_positive))
+        pool["size"] = int(p.ask("Quantidade de nodes", "1",
                                  validate=lambda n: None if n.isdigit() else "Informe um número"))
+        if pool["size"] < 3:
+            p.info("Com menos de 3 nodes não há alta disponibilidade entre ADs; para produção use 3 ou mais.")
         if self.cfg["cni"] == C.CNI_NATIVE:
             pool["max_pods_per_node"] = int(p.ask("Máximo de pods por node (1-110)", "31",
                                                   validate=lambda n: None if n.isdigit() and 1 <= int(n) <= 110 else "Entre 1 e 110"))
         if self._ssh_key:
             pool["ssh_public_key"] = self._ssh_key
-        self.cfg["node_pools"] = {name: pool}
+        self.cfg["node_pools"] = {"np1": pool}
 
 
 # ---------------------------------------------------------------------------

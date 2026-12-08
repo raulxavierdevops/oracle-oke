@@ -386,7 +386,10 @@ class OciGateway(CloudGateway):
         elif kind == "node_pool":
             wr = self.ce_ops.update_node_pool_and_wait_for_state(
                 resource_id,
-                ce.UpdateNodePoolDetails(node_config_details=ce.UpdateNodePoolNodeConfigDetails(size=attrs["size"])),
+                ce.UpdateNodePoolDetails(
+                    name=attrs.get("name"),
+                    node_config_details=ce.UpdateNodePoolNodeConfigDetails(size=attrs["size"]),
+                ),
                 wait_for_states=["SUCCEEDED", "FAILED", "CANCELED"],
                 waiter_kwargs=OKE_WAIT,
             ).data

@@ -47,6 +47,10 @@ def test_recommended_path(gw, tmp_path, monkeypatch, capsys):
     assert data["cluster"]["kubernetes_version"] == "v1.34.1"
     assert data["security"] == {"nsgs": True, "security_lists": "none"}
     assert data["access"]["api_allowed_cidrs"] == ["10.0.0.0/16"], "API privada acessível pela VCN"
+    pool = data["node_pools"]["np1"]
+    assert pool == {"name": "oke-dev-np1", "shape": "VM.Standard.E5.Flex", "ocpus": 1, "memory_gbs": 8,
+                    "size": 1, "max_pods_per_node": 31}, "padrão mínimo; nome segue o cluster"
+    assert "alta disponibilidade" in out
     assert C.validate_static(C.from_dict(data)).ok
     assert gw.managed() == [], "nada é criado sem confirmação"
 
@@ -86,7 +90,9 @@ def test_custom_choices(gw, tmp_path, monkeypatch, capsys):
     assert data["access"]["workers_internet_egress"] is False
     assert data["cluster"]["kubernetes_version"] == "v1.33.1"
     assert data["cluster"]["type"] == "ENHANCED_CLUSTER" and data["cluster"]["public_api_endpoint"] is True
-    assert data["node_pools"]["general"] == {"shape": "VM.Standard.A1.Flex", "ocpus": 4, "memory_gbs": 24, "size": 2}
+    assert data["node_pools"]["np1"] == {
+        "name": "general", "shape": "VM.Standard.A1.Flex", "ocpus": 4, "memory_gbs": 24, "size": 2
+    }
     assert C.validate_static(C.from_dict(data)).errors == []
 
 

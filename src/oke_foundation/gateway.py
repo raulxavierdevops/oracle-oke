@@ -83,7 +83,7 @@ class CloudGateway(ABC):
     @abstractmethod
     def update(self, kind: str, resource_id: str, attrs: Dict[str, Any]) -> None:
         """Supported: route_table (rules), security_list (rules),
-        subnet (route_table_id, security_list_ids), node_pool (size)."""
+        subnet (route_table_id, security_list_ids), node_pool (name, size)."""
 
     @abstractmethod
     def delete(self, kind: str, resource_id: str) -> None:

@@ -21,6 +21,6 @@ cluster:
 node_pools:
   general:
     shape: VM.Standard.E5.Flex
-    ocpus: 2
-    memory_gbs: 16
-    size: 3
+    ocpus: 1
+    memory_gbs: 8
+    size: 1

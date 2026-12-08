@@ -63,7 +63,9 @@ def apply(plan: P.Plan, cfg: Config, inv: Inventory, gw: CloudGateway, log: Log)
                 pending_rules.append(action)
             else:
                 log(f"  ~ {action.address}: {'; '.join(action.changes)}")
-                gw.update(action.kind, action.snapshot.id, _attrs_for_api(action.resource, ids))
+                attrs = _attrs_for_api(action.resource, ids)
+                attrs["name"] = action.resource.name
+                gw.update(action.kind, action.snapshot.id, attrs)
         elif action.op == P.DELETE:
             log(f"  - {action.address} ({action.name}) removendo...")
             if action.kind == "nsg" and action.snapshot.attrs.get("rules"):

@@ -71,7 +71,7 @@ Em cada pergunta, **Enter aceita o valor recomendado** mostrado entre colchetes.
 | 6. Segurança | onde ficam as regras | NSGs | NSGs + Security Lists, ou só Security Lists, nos modos stateful ou stateless |
 | 7. Acesso | quem acessa a API e os LBs, saída para internet, SSH | API privada: a própria VCN; LB aberto em 80/443; saída via NAT; sem SSH | CIDRs, portas, SSH com chave |
 | 8. Cluster | criar agora? | sim, **versão mais recente da lista** | outra versão da lista; Enhanced; ou não criar (só a rede) |
-| 9. Node pool | shape e tamanho | `VM.Standard.E5.Flex`, 2 OCPU, 16 GB, 3 nodes | outros shapes (ARM, Intel), quantidades |
+| 9. Node pool | nome, shape e tamanho | nome `<cluster>-np1`; mínimo funcional: `VM.Standard.E5.Flex`, 1 OCPU, 8 GB, 1 node | qualquer nome; outros shapes (ARM, Intel); mais OCPU, memória e nodes (3+ para alta disponibilidade) |
 
 Ao final, a configuração é gravada em `oke-foundation.yaml`, um arquivo legível que você pode revisar e versionar. Ele contém apenas OCIDs e parâmetros, nunca credenciais.
 
@@ -126,7 +126,7 @@ kubectl get nodes
 
 ## 7. Alterar ou remover
 
-- **Alterar:** edite o `oke-foundation.yaml` (por exemplo, `size` do node pool, CIDRs de acesso ou `security_lists`) e rode `plan` e depois `apply`. Só a diferença é aplicada.
+- **Alterar:** edite o `oke-foundation.yaml` (por exemplo, `size` ou `name` do node pool, CIDRs de acesso ou `security_lists`) e rode `plan` e depois `apply`. Só a diferença é aplicada.
 - **Remover:**
 
   ```bash

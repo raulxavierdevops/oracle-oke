@@ -224,7 +224,7 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
                     "max_pods_per_node": pool.max_pods_per_node,
                 }
             )
-        out.append(Resource("node_pool", pool_name, f"{cfg.cluster_name}-{pool_name}", attrs))
+        out.append(Resource("node_pool", pool_name, pool.name or f"{cfg.cluster_name}-{pool_name}", attrs))
     return out
 
 

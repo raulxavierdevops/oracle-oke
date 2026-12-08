@@ -134,6 +134,27 @@ def test_node_pool_resize(run, base, gw):
     assert gw.by_key("node_pool.general")["attrs"]["size"] == 5
 
 
+def test_node_pool_custom_name_and_rename(run, base, gw):
+    base["node_pools"]["general"]["name"] = "meu-pool"
+    run(base, gw, "apply", "--auto-approve")
+    pool_id = gw.by_key("node_pool.general")["id"]
+    assert gw.by_key("node_pool.general")["name"] == "meu-pool"
+    base["node_pools"]["general"]["name"] = "pool-producao"
+    _, plan = plan_json(run, base, gw)
+    action = next(a for a in plan["actions"] if a["address"] == "node_pool.general")
+    assert action["op"] == "update" and action["changes"] == ["nome: meu-pool -> pool-producao"]
+    run(base, gw, "apply", "--auto-approve")
+    assert gw.by_key("node_pool.general")["id"] == pool_id, "renomeia sem recriar"
+    assert gw.by_key("node_pool.general")["name"] == "pool-producao"
+
+
+def test_node_pool_default_name_and_size(run, base, gw):
+    del base["node_pools"]["general"]["size"]
+    run(base, gw, "apply", "--auto-approve")
+    pool = gw.by_key("node_pool.general")
+    assert pool["name"] == "test-oke-general" and pool["attrs"]["size"] == 1
+
+
 def test_cni_change_is_blocked(run, base, gw):
     run(base, gw, "apply", "--auto-approve")
     base["cni"] = "FLANNEL_OVERLAY"

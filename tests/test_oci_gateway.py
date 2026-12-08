@@ -168,3 +168,10 @@ def test_update_subnet_and_security_list(gw):
     gw.update("security_list", "sl", {"rules": [(key, "d")]})
     details = gw.vn_ops.update_security_list_and_wait_for_state.call_args.args[1]
     assert details.egress_security_rules[0].tcp_options.destination_port_range.min == 6443
+
+
+def test_update_node_pool_name_and_size(gw):
+    gw.ce_ops.update_node_pool_and_wait_for_state.return_value = work_request("nodepool")
+    gw.update("node_pool", "np", {"size": 2, "name": "pool-producao"})
+    details = gw.ce_ops.update_node_pool_and_wait_for_state.call_args.args[1]
+    assert details.name == "pool-producao" and details.node_config_details.size == 2

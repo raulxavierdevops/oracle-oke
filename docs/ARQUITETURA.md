@@ -94,7 +94,7 @@ Consequências:
 
 - **Reexecução:** a descoberta encontra os recursos pelas tags e o plano mostra `=` (sem alteração). Nada é duplicado.
 - **Retomada após falha:** cada recurso é marcado ao ser criado. Se a execução parar no meio, o próximo `apply` reaproveita o que já existe e continua.
-- **Correção de drift:** regras de NSG e rotas alteradas manualmente são detectadas e restauradas. O `size` dos node pools é reconciliado.
+- **Correção de drift:** regras de NSG e rotas alteradas manualmente são detectadas e restauradas. O `size` e o nome (`name`) dos node pools são reconciliados sem recriar o pool.
 - **Remoção de órfãos:** um recurso gerenciado que deixa de ser necessário é removido no `apply`. Exemplos: o NAT quando `workers_internet_egress: false`, ou um node pool retirado da configuração.
 - **Mudanças bloqueadas:** CIDR de subnet e **CNI do cluster** (imutável no OKE). O plano falha com uma explicação, em vez de recriar o recurso.
 - **`destroy`:** remove apenas recursos com a tag da implantação, na ordem inversa de dependência (node pools → cluster → subnets → NSGs → route tables → gateways → VCN). Antes, esvazia as regras dos NSGs, porque um NSG referenciado por outro não pode ser removido. Recursos descobertos (VCN, gateways e subnets pré-existentes) nunca entram na lista.

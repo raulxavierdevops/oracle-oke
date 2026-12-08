@@ -86,7 +86,8 @@ class ClusterConfig:
 @dataclass
 class NodePoolConfig:
     shape: str
-    size: int = 3
+    name: Optional[str] = None  # nome no OCI; padrão: <cluster>-<chave>
+    size: int = 1  # mínimo; use 3 ou mais para alta disponibilidade
     ocpus: Optional[float] = None
     memory_gbs: Optional[float] = None
     availability_domains: List[Union[int, str]] = field(default_factory=list)
@@ -397,6 +398,8 @@ def _validate_pool(f: Findings, cfg: Config, name: str, pool: NodePoolConfig) ->
         f.error(f"{label}: nome deve ter até 31 caracteres minúsculos, dígitos ou '-'")
     if pool.size < 0:
         f.error(f"{label}.size: deve ser >= 0")
+    if pool.name is not None and not 1 <= len(pool.name.strip()) <= 255:
+        f.error(f"{label}.name: entre 1 e 255 caracteres")
     if pool.shape.endswith(".Flex") and (not pool.ocpus or not pool.memory_gbs):
         f.error(f"{label}: shapes Flex exigem ocpus e memory_gbs")
     if cfg.is_native and not 1 <= pool.max_pods_per_node <= 110:
