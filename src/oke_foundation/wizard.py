@@ -5,6 +5,7 @@ existing resource by name (or paste its OCID) or type their own value.
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import time
@@ -134,7 +135,12 @@ class Prompter:
 
 # ---------------------------------------------------------------------------
 def _cidr_list(text: str) -> List[str]:
-    return [c.strip() for c in text.split(",") if c.strip()]
+    """Comma-separated CIDRs; a bare IP becomes /32 (the OCI requires CIDR notation)."""
+    out = []
+    for c in (c.strip() for c in text.split(",")):
+        if c:
+            out.append(str(ipaddress.ip_network(c, strict=False)) if netcalc.is_valid(c) else c)
+    return out
 
 
 def _validate_cidrs(text: str) -> Optional[str]:
