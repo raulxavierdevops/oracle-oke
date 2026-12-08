@@ -47,7 +47,9 @@ def discover(cfg: C.Config, gw: CloudGateway, log: Log = _noop) -> Inventory:
     seen = {}
     for snap in gw.find_managed(cfg.deployment, cfg.network_compartment, cfg.cluster_compartment, vcn_ids):
         addr = snap.tags.get(TAG_KEY)
-        if not addr:
+        if not addr or addr.split(".", 1)[0] != snap.kind:
+            # The VCN's default route table/security list inherit its tags (okef-key=vcn.main):
+            # they are not ours to manage; the VCN removes them when it is deleted.
             continue
         if snap.tags.get(TAG_INSTANCE) != cfg.instance_id:
             inv.foreign.append(snap)

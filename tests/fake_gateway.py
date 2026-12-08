@@ -44,7 +44,7 @@ class FakeGateway(CloudGateway):
         return [
             dict(o, id=i)
             for i, o in self.objects.items()
-            if o["tags"].get(TAG_DEPLOYMENT) and (kind is None or o["kind"] == kind)
+            if o["tags"].get(TAG_DEPLOYMENT) and not o.get("default") and (kind is None or o["kind"] == kind)
         ]
 
     def by_key(self, address: str) -> Dict[str, Any]:
@@ -129,6 +129,18 @@ class FakeGateway(CloudGateway):
         self.objects[oid] = {"kind": kind, "name": name, "attrs": stored, "tags": dict(tags), "compartment": attrs["compartment_id"]}
         if kind == "nsg":
             self.nsg_rules[oid] = {}
+        if kind == "vcn":
+            # Like the OCI: a VCN comes with a default route table and security list
+            # that inherit the VCN's freeform tags (okef-key included).
+            for default_kind in ("route_table", "security_list"):
+                self.objects[self._new_id(default_kind)] = {
+                    "kind": default_kind,
+                    "name": f"Default {default_kind} for {name}",
+                    "attrs": {"vcn_id": oid, "rules": []},
+                    "tags": dict(tags),
+                    "compartment": attrs["compartment_id"],
+                    "default": True,
+                }
         return oid
 
     def update(self, kind, resource_id, attrs):
@@ -153,6 +165,9 @@ class FakeGateway(CloudGateway):
         self.calls.append(("delete", kind, resource_id))
         if resource_id not in self.objects:
             raise OkeFoundationError(f"{resource_id} não existe")
+        if kind == "vcn":  # the OCI removes the VCN's default resources with it
+            for i in [i for i, o in self.objects.items() if o.get("default") and o["attrs"]["vcn_id"] == resource_id]:
+                del self.objects[i]
         children = [
             i for i, o in self.objects.items() if any(o["attrs"].get(k) == resource_id for k in PARENT_KEYS)
         ]
