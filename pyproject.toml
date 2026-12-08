@@ -7,11 +7,12 @@ name = "oke-foundation"
 version = "0.1.0"
 description = "Fundação de rede e cluster OKE (Flannel ou OCI VCN-Native) na Oracle Cloud"
 readme = "README.md"
-requires-python = ">=3.8"
-dependencies = ["oci>=2.130", "PyYAML>=6.0"]
+# 3.11+: versões com correções de segurança; abaixo de 3.10 o SDK OCI instala urllib3 1.26
+requires-python = ">=3.11"
+dependencies = ["oci>=2.190,<3", "PyYAML>=6.0.2,<7"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8,<10"]
 
 [project.scripts]
 oke-foundation = "oke_foundation.cli:main"

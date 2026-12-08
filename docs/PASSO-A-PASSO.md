@@ -64,7 +64,7 @@ No Console da OCI, selecione a **região** onde o cluster será criado e clique 
 
 ## 3. Instalar (uma única vez)
 
-Confira a versão do Python, que precisa ser 3.8 ou superior:
+Confira a versão do Python, que precisa ser 3.11 ou superior (o Cloud Shell já vem com 3.12):
 
 ```bash
 python3 --version
