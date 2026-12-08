@@ -177,6 +177,9 @@ Regras alteradas manualmente são detectadas e restauradas pelo `apply`. Trocar 
 | --- | --- |
 | Estática (`validate --offline`) | chaves desconhecidas no YAML, formato de OCIDs e CIDRs, compartment raiz, subnets obrigatórias por CNI, mesma subnet criada e reaproveitada, sobreposições, capacidade, shapes Flex sem OCPU/memória, endpoint público em subnet privada, nenhuma regra de segurança |
 | Online (`validate`, `plan`, `apply`) | VCN e gateways existentes, SGW com *All Services*, sobreposição e DNS label com subnets existentes, subnet reaproveitada de outra VCN, subnets de VCNs diferentes, subnets específicas de AD, mudança de visibilidade ou CIDR de subnet criada, versão do Kubernetes disponível, imagem compatível com versão e arquitetura do shape (x86, ARM, GPU), ADs, recursos gerenciados duplicados, troca de CNI |
+| Limites de serviço (`plan`, `apply`) | o que o plano **cria** precisa caber nos limites da conta: VCN, NAT, Internet e Service Gateway, clusters OKE, OCPU e memória por família de shape Flex (somando os ADs do node pool). Os nomes dos limites são descobertos pelas definições da própria conta (`limits.py`). Se a leitura falhar ou um limite não for identificado, o plano só avisa: a verificação nunca bloqueia por erro próprio |
+
+A route table e a security list padrão de uma VCN herdam as tags da VCN, inclusive `okef-key`. A descoberta ignora recursos cujo tipo não corresponde ao `okef-key`, e o `destroy` não os remove: a OCI apaga os dois junto com a VCN.
 
 ## 10. Testes
 

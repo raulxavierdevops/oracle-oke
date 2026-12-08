@@ -14,7 +14,7 @@ CLI em Python para criar a **fundação de rede do OKE** (Oracle Container Engin
 
 ## Início rápido (Cloud Shell)
 
-Guia completo, com permissões IAM e acesso ao cluster: **[docs/PASSO-A-PASSO.md](docs/PASSO-A-PASSO.md)**.
+Guia completo, com permissões IAM e acesso ao cluster: **[docs/PASSO-A-PASSO.md](docs/PASSO-A-PASSO.md)**. Antes de começar, confira os [pré-requisitos](docs/PASSO-A-PASSO.md#1-pré-requisitos): permissões, limites da conta (contas Free Tier costumam ter limite zero de NAT Gateway) e, se quiser SSH nos nodes, uma chave no Cloud Shell.
 
 Instalar:
 
@@ -22,6 +22,8 @@ Instalar:
 git clone https://github.com/raulxavierdevops/oracle-oke.git
 python3 -m venv ~/okef && source ~/okef/bin/activate && pip install ./oracle-oke
 ```
+
+Em cada sessão nova do Cloud Shell, reative o ambiente com `source ~/okef/bin/activate` (o prompt mostra `(okef)`).
 
 Responder as perguntas (Enter aceita o recomendado):
 

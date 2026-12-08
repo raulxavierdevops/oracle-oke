@@ -75,6 +75,15 @@ class CloudGateway(ABC):
     @abstractmethod
     def availability_domains(self) -> List[str]: ...
 
+    # ---- service limits (pre-check; see limits.py) ------------------------
+    @abstractmethod
+    def limit_definitions(self, service: str) -> Dict[str, dict]:
+        """Limit name -> {'scope': 'GLOBAL'|'REGION'|'AD'} for a service ('vcn', 'compute', ...)."""
+
+    @abstractmethod
+    def limit_available(self, service: str, name: str, availability_domain: Optional[str]) -> Optional[float]:
+        """How much of the limit is still available in the tenancy (None if it cannot be read)."""
+
     # ---- mutation -------------------------------------------------------
     @abstractmethod
     def create(self, kind: str, name: str, attrs: Dict[str, Any], tags: Dict[str, str]) -> str:

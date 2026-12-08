@@ -8,13 +8,15 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
+import shutil
+import subprocess
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
 from . import config as C
-from . import netcalc
+from . import limits, netcalc
 from .discovery import _version_tuple
 from .gateway import CloudGateway
 from .model import Snapshot
@@ -268,6 +270,7 @@ class Wizard:
             net["vcn_ocid"] = vcn.id
             vcn_cidrs = vcn.attrs["cidr_blocks"]
             gateways = self.gw.list_vcn_gateways(vcn.compartment_id, vcn.id)
+            self._nat_exists = "nat_gateway" in gateways
             for kind, label in (("internet_gateway", "Internet Gateway"), ("nat_gateway", "NAT Gateway"),
                                 ("service_gateway", "Service Gateway")):
                 found = gateways.get(kind)
@@ -427,17 +430,43 @@ class Wizard:
         ports = p.ask("Portas dos load balancers", "80, 443",
                       validate=lambda t: None if all(x.strip().isdigit() for x in t.split(",")) else "Use números, ex.: 80, 443")
         access["lb_allowed_ports"] = [int(x) for x in ports.split(",")]
+        egress_default = True
+        if not getattr(self, "_nat_exists", False) and limits.nat_available(self.gw) is False:
+            p.info("Sua conta não tem limite para NAT Gateway (comum em contas Free Tier). Sem NAT, os nodes")
+            p.info("falam com o OKE e com o OCIR pelo Service Gateway, mas não baixam imagens da internet.")
+            p.info("Para ter NAT: migre para Pay As You Go ou peça aumento em Governança → Limites.")
+            egress_default = False
         access["workers_internet_egress"] = p.confirm(
-            "Permitir saída dos nodes para a internet via NAT (registries públicos como Docker Hub)?", True
+            "Permitir saída dos nodes para a internet via NAT (registries públicos como Docker Hub)?", egress_default
         )
         self._ssh_key = None
+        p.info("SSH nos nodes é opcional: o cluster é administrado com kubectl. Os nodes ficam numa subnet")
+        p.info("privada, então o acesso SSH vem de dentro da VCN (rede privada do Cloud Shell ou bastion).")
         if p.confirm("Liberar SSH nos worker nodes?", False):
-            cidrs = p.ask("CIDRs com acesso SSH", validate=_validate_ssh_cidrs)
+            cidrs = p.ask("CIDRs com acesso SSH (de dentro da VCN)", self._vcn_cidr_hint(), validate=_validate_ssh_cidrs)
             access["worker_ssh_allowed_cidrs"] = _cidr_list(cidrs)
-            path = p.ask("Arquivo da chave pública SSH", "~/.ssh/id_rsa.pub", validate=_validate_key_file)
-            with open(os.path.expanduser(path), encoding="utf-8") as fh:
-                self._ssh_key = fh.read().strip()
+            self._ssh_key = self._ask_ssh_key()
         self.cfg["access"] = access
+
+    def _vcn_cidr_hint(self) -> Optional[str]:
+        net = self.cfg.get("network", {})
+        cidrs = net.get("vcn_cidrs") or getattr(self, "_vcn_cidrs", None)
+        return ", ".join(cidrs) if cidrs else None
+
+    def _ask_ssh_key(self) -> str:
+        p = self.p
+        default = DEFAULT_SSH_KEY + ".pub"
+        if not os.path.isfile(os.path.expanduser(default)):
+            p.info(f"Nenhuma chave encontrada em {default}.")
+            if p.confirm(f"Gerar uma chave SSH nova neste ambiente ({DEFAULT_SSH_KEY})?", True):
+                error = generate_ssh_key(DEFAULT_SSH_KEY)
+                if error:
+                    p.info(f"Não foi possível gerar a chave: {error}")
+                else:
+                    p.info(f"Chave gerada. A chave privada fica em {DEFAULT_SSH_KEY}; não a compartilhe.")
+        path = p.ask("Arquivo da chave pública SSH", default, validate=_validate_key_file)
+        with open(os.path.expanduser(path), encoding="utf-8") as fh:
+            return fh.read().strip()
 
     # ---- 8 ------------------------------------------------------------
     def step_cluster(self) -> None:
@@ -518,6 +547,24 @@ def _validate_ssh_cidrs(text: str) -> Optional[str]:
     if C.ANYWHERE in _cidr_list(text):
         return "SSH a partir de 0.0.0.0/0 não é permitido"
     return None
+
+
+DEFAULT_SSH_KEY = "~/.ssh/id_rsa"
+
+
+def generate_ssh_key(private_path: str) -> Optional[str]:
+    """Run ssh-keygen (RSA 4096, no passphrase). Returns an error message or None."""
+    full = os.path.expanduser(private_path)
+    if os.path.exists(full):
+        return f"{private_path} já existe"
+    if not shutil.which("ssh-keygen"):
+        return "ssh-keygen não está instalado"
+    os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
+    result = subprocess.run(
+        ["ssh-keygen", "-q", "-t", "rsa", "-b", "4096", "-N", "", "-f", full],
+        capture_output=True, text=True, check=False,
+    )
+    return None if result.returncode == 0 else (result.stderr.strip() or "ssh-keygen falhou")
 
 
 def _validate_key_file(path: str) -> Optional[str]:

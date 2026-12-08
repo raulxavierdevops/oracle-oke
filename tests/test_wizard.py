@@ -182,3 +182,41 @@ def test_compartment_listing_error_falls_back_to_ocid(gw, tmp_path, monkeypatch,
     code, out, data = run_wizard(gw, answers, tmp_path, monkeypatch, capsys)
     assert "Não foi possível listar" in out
     assert data["compartment_ocid"] == "ocid1.compartment.oc1..aaaadev"
+
+
+def test_nat_limit_zero_suggests_no_egress(gw, tmp_path, monkeypatch, capsys):
+    gw.limit_values[("vcn", "nat-gateway-count")] = 0
+    code, out, data = run_wizard(gw, DEFAULTS_NEW_VCN + ["n"], tmp_path, monkeypatch, capsys)
+    assert code == 0 and "Free Tier" in out
+    assert data["access"]["workers_internet_egress"] is False
+
+
+def test_ssh_key_is_generated_when_missing(gw, tmp_path, monkeypatch, capsys):
+    from oke_foundation import wizard
+
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    generated = []
+
+    def fake_keygen(path):
+        full = home / ".ssh" / "id_rsa"
+        full.parent.mkdir()
+        full.write_text("PRIVADA")
+        (home / ".ssh" / "id_rsa.pub").write_text("ssh-rsa AAAAteste cloudshell\n")
+        generated.append(path)
+
+    monkeypatch.setattr(wizard, "generate_ssh_key", fake_keygen)
+    answers = DEFAULTS_NEW_VCN[:15] + ["s", "", "", ""] + DEFAULTS_NEW_VCN[16:] + ["n"]
+    code, out, data = run_wizard(gw, answers, tmp_path, monkeypatch, capsys)
+    assert code == 0, out
+    assert generated == ["~/.ssh/id_rsa"]
+    assert data["access"]["worker_ssh_allowed_cidrs"] == ["10.0.0.0/16"], "sugere o CIDR da VCN"
+    assert data["node_pools"]["np1"]["ssh_public_key"] == "ssh-rsa AAAAteste cloudshell"
+
+
+def test_generate_ssh_key_without_ssh_keygen(tmp_path, monkeypatch):
+    from oke_foundation import wizard
+
+    monkeypatch.setattr(wizard.shutil, "which", lambda _: None)
+    assert wizard.generate_ssh_key(str(tmp_path / "k")) == "ssh-keygen não está instalado"

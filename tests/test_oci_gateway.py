@@ -224,3 +224,30 @@ def test_node_pool_attrs_from_sdk():
     a = node_pool_attrs(np, "cl")
     assert a["size"] == 3 and a["ocpus"] == 2.0 and a["image_id"] == "img" and a["boot_volume_gbs"] == 100
     assert a["labels"] == {"k": "v"} and a["ads"] == ["AD-2"] and a["max_pods_per_node"] == 31
+
+
+def test_limit_available_falls_back_to_limit_value(gw, monkeypatch):
+    import oci
+
+    gw.tenancy_id = "ocid1.tenancy.oc1..t"
+    gw.limits = mock.Mock()
+    gw.limits.get_resource_availability.return_value = SimpleNamespace(
+        data=SimpleNamespace(fractional_availability=None, available=3)
+    )
+    assert gw.limit_available("compute", "standard-a1-core-count", "AD-1") == 3.0
+    assert gw.limits.get_resource_availability.call_args.kwargs["availability_domain"] == "AD-1"
+
+    gw.limits.get_resource_availability.side_effect = oci.exceptions.ServiceError(400, "NotSupported", {}, "x")
+    monkeypatch.setattr(G, "_list_all", lambda fn, *a, **k: [SimpleNamespace(value=0)])
+    assert gw.limit_available("vcn", "nat-gateway-count", None) == 0.0
+
+
+def test_limit_definitions_skip_deprecated(gw, monkeypatch):
+    gw.tenancy_id = "ocid1.tenancy.oc1..t"
+    gw.limits = mock.Mock()
+    defs = [
+        SimpleNamespace(name="vcn-count", scope_type="REGION", is_resource_availability_supported=True, is_deprecated=False),
+        SimpleNamespace(name="old-count", scope_type="REGION", is_resource_availability_supported=True, is_deprecated=True),
+    ]
+    monkeypatch.setattr(G, "_list_all", lambda fn, *a, **k: defs)
+    assert gw.limit_definitions("vcn") == {"vcn-count": {"scope": "REGION", "availability": True}}

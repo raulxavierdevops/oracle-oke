@@ -42,11 +42,35 @@ class OciGateway(CloudGateway):
         self.vn = oci.core.VirtualNetworkClient(**kwargs)
         self.ce = oci.container_engine.ContainerEngineClient(**kwargs)
         self.identity = oci.identity.IdentityClient(**kwargs)
+        self.limits = oci.limits.LimitsClient(**kwargs)
         self.vn_ops = oci.core.VirtualNetworkClientCompositeOperations(self.vn)
         self.ce_ops = oci.container_engine.ContainerEngineClientCompositeOperations(self.ce)
 
     def describe_target(self) -> Optional[str]:
         return f"região {self.region}"
+
+    def limit_definitions(self, service: str) -> Dict[str, dict]:
+        defs = _list_all(self.limits.list_limit_definitions, self.tenancy_id, service_name=service)
+        return {
+            d.name: {"scope": d.scope_type, "availability": bool(d.is_resource_availability_supported)}
+            for d in defs
+            if not d.is_deprecated
+        }
+
+    def limit_available(self, service: str, name: str, availability_domain: Optional[str]) -> Optional[float]:
+        kwargs = {"availability_domain": availability_domain} if availability_domain else {}
+        try:
+            data = self.limits.get_resource_availability(
+                service, name, self.tenancy_id, retry_strategy=_retry(), **kwargs
+            ).data
+            if data.fractional_availability is not None:
+                return float(data.fractional_availability)
+            if data.available is not None:
+                return float(data.available)
+        except oci.exceptions.ServiceError:
+            pass  # availability not supported for this limit: fall back to the limit value
+        values = _list_all(self.limits.list_limit_values, self.tenancy_id, service, name=name, **kwargs)
+        return float(values[0].value) if values and values[0].value is not None else None
 
     # ------------------------------------------------------------------
     # Snapshots

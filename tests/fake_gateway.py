@@ -28,6 +28,19 @@ class FakeGateway(CloudGateway):
             {"name": "Oracle-Linux-8.10-Gen2-GPU-2025.10.01-0-OKE-1.34.1-900", "id": "ocid1.image.oc1..gpu"},
             {"name": "Oracle-Linux-8.10-2025.10.01-0-OKE-1.33.1-900", "id": "ocid1.image.oc1..v133"},
         ]
+        # (service, limit) -> available (per AD for compute, as in the OCI)
+        self.limit_values = {
+            ("vcn", "vcn-count"): 50,
+            ("vcn", "nat-gateway-count"): 5,
+            ("vcn", "internet-gateway-count"): 5,
+            ("vcn", "service-gateway-count"): 5,
+            ("container-engine", "cluster-count"): 15,
+            ("compute", "standard-e5-core-count"): 100,
+            ("compute", "standard-e5-memory-count"): 1000,
+            ("compute", "standard-a1-core-count"): 4,
+            ("compute", "standard-a1-memory-count"): 24,
+        }
+        self.limits_error: Optional[Exception] = None
         self.fail_on_create: Optional[str] = None
         self._ids = itertools.count(1)
 
@@ -111,6 +124,18 @@ class FakeGateway(CloudGateway):
 
     def availability_domains(self):
         return list(self.ads)
+
+    def limit_definitions(self, service):
+        if self.limits_error:
+            raise self.limits_error
+        return {
+            name: {"scope": "AD" if svc == "compute" else "REGION"}
+            for svc, name in self.limit_values
+            if svc == service
+        }
+
+    def limit_available(self, service, name, availability_domain):
+        return self.limit_values.get((service, name))
 
     # ---- mutation -------------------------------------------------------
     def create(self, kind, name, attrs, tags):

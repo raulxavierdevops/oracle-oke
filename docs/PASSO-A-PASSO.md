@@ -4,19 +4,59 @@ O `oke-foundation` usa a **sessão já autenticada** do ambiente. No **OCI Cloud
 
 > Ferramenta não oficial, sem suporte da Oracle. Use primeiro em um compartment de testes.
 
-## 1. Pré-requisito: permissões
+## 1. Pré-requisitos
+
+Confira estes quatro itens antes de começar. Eles evitam os erros mais comuns.
+
+| Item | Como conferir | Se faltar |
+| --- | --- | --- |
+| Permissões | administrador da tenancy, ou as políticas abaixo | peça ao administrador |
+| Limites de serviço | Console → Governança → **Limites, cotas e uso**, ou o comando abaixo | Pay As You Go ou pedido de aumento; veja a tabela |
+| Ambiente Python ativo | o prompt mostra `(okef)` | `source ~/okef/bin/activate` (a cada sessão nova do Cloud Shell) |
+| Chave SSH (opcional) | `ls ~/.ssh/id_rsa.pub` no Cloud Shell | o assistente oferece gerar; só é necessária se você liberar SSH nos nodes |
+
+### Permissões
 
 O seu usuário precisa pertencer a um grupo com permissão para criar os recursos. Peça ao administrador da tenancy, trocando `<grupo>` e `<compartment>`:
 
 ```
 Allow group <grupo> to use cloud-shell in tenancy
 Allow group <grupo> to inspect compartments in tenancy
+Allow group <grupo> to inspect limits in tenancy
+Allow group <grupo> to inspect resource-availability in tenancy
 Allow group <grupo> to manage virtual-network-family in compartment <compartment>
 Allow group <grupo> to manage cluster-family in compartment <compartment>
 Allow group <grupo> to manage instance-family in compartment <compartment>
 ```
 
-Administradores da tenancy já têm essas permissões. As políticas oficiais e as variações (por exemplo, rede e cluster em compartments diferentes) estão em [Policy Configuration for Cluster Creation and Deployment](https://docs.oracle.com/en-us/iaas/Content/ContEng/Concepts/contengpolicyconfig.htm).
+As duas linhas de `inspect` sobre limites servem para a ferramenta conferir os limites antes de criar. Sem elas, o plano só avisa que não conseguiu verificar. Administradores da tenancy já têm todas essas permissões. As políticas oficiais e as variações (por exemplo, rede e cluster em compartments diferentes) estão em [Policy Configuration for Cluster Creation and Deployment](https://docs.oracle.com/en-us/iaas/Content/ContEng/Concepts/contengpolicyconfig.htm).
+
+### Limites de serviço (contas Free Tier)
+
+O `plan` confere os limites da conta antes de criar qualquer coisa. Se algo não couber, ele para com um erro e diz como seguir, em vez de falhar no meio do `apply`. O que costuma limitar:
+
+| Recurso | Free Tier (sem Pay As You Go) | Como seguir |
+| --- | --- | --- |
+| NAT Gateway | geralmente **0** | `access.workers_internet_egress: false` (os nodes usam OKE e OCIR pelo Service Gateway, sem internet), ou migrar para Pay As You Go |
+| Nodes A1 (ARM) | 4 OCPU e 24 GB no total | por exemplo, 2 nodes de 2 OCPU e 12 GB |
+| Outros shapes (E5, E4, ...) | geralmente 0 | use `VM.Standard.A1.Flex` |
+| Cluster | só o tipo **Basic** é gratuito | `cluster.type: BASIC_CLUSTER` (o padrão) |
+
+Migrar para Pay As You Go mantém os recursos Always Free sem custo e libera os outros limites. O NAT Gateway não é cobrado. Para ver o limite de NAT no Cloud Shell:
+
+```bash
+oci limits value list --compartment-id $OCI_TENANCY --service-name vcn --all --query "data[?contains(name,'nat')]" --output table
+```
+
+### Chave SSH
+
+SSH nos nodes é opcional: o cluster é administrado com `kubectl`. Se quiser liberar, a chave precisa estar **no Cloud Shell**, porque é lá que o assistente lê o arquivo; uma chave gerada no seu computador não serve, a menos que você copie o `.pub` para o Cloud Shell. O assistente oferece gerar a chave automaticamente. Para gerar manualmente:
+
+```bash
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa -N ""
+```
+
+Os nodes ficam numa subnet privada: o acesso SSH vem de dentro da VCN (rede privada do Cloud Shell ou bastion). Por isso, o assistente sugere o CIDR da VCN, e não o seu IP.
 
 ## 2. Abrir o Cloud Shell
 
@@ -137,6 +177,16 @@ kubectl get nodes
   ```
 
   O comando pede o nome da implantação para confirmar. Remove **apenas** o que a ferramenta criou: VCNs, gateways e subnets reaproveitados não são tocados. Antes, apague os Services `LoadBalancer` e os PVCs no Kubernetes, porque os load balancers e volumes criados pelo cluster impedem a remoção das subnets.
+
+## Problemas comuns
+
+| Mensagem | Causa | Solução |
+| --- | --- | --- |
+| `Directory './oracle-oke' is not installable` | a pasta não tem o código (por exemplo, o branch clonado ainda não tem o projeto) | confira se existe `~/oracle-oke/pyproject.toml` |
+| `No module named 'yaml'` ou `Defaulting to user installation` | o ambiente `okef` não está ativo | `source ~/okef/bin/activate` e reinstale com `pip install ./oracle-oke` |
+| `404 NotAuthorizedOrNotFound` ao listar compartments | falta permissão para listar compartments | cole o OCID do compartment quando o assistente pedir |
+| `Limite da conta insuficiente para NAT Gateway` | limite zerado (Free Tier) | veja a seção de limites |
+| `Out of host capacity` ao criar o node pool | sem capacidade A1 disponível na região naquele momento | rode `apply` de novo mais tarde; ele continua de onde parou |
 
 ## Fora do Cloud Shell
 

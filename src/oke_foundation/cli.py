@@ -8,7 +8,7 @@ import sys
 import time
 from typing import Callable, List, Optional
 
-from . import __version__, auth, discovery, executor
+from . import __version__, auth, discovery, executor, limits
 from . import config as C
 from . import desired as D
 from . import planner as P
@@ -61,6 +61,7 @@ def _prepare(args, cfg: C.Config, gw: CloudGateway, log):
         raise SystemExit(EXIT_INVALID)
     plan = P.make_plan(D.build(cfg, inv), inv)
     plan.findings.extend(f)
+    plan.findings.extend(limits.check(plan, gw))
     return inv, plan
 
 
