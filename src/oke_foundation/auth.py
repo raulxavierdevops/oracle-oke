@@ -56,6 +56,14 @@ def default_region(method: str, config_file: str, profile: str) -> Optional[str]
     return None
 
 
+def cloud_shell_tenancy(file_tenancy: Optional[str] = None) -> Optional[str]:
+    """Tenancy of the user logged in to Cloud Shell."""
+    for value in (os.environ.get("OCI_TENANCY"), os.environ.get("OCI_CLI_TENANCY"), file_tenancy):
+        if value and value.startswith("ocid1.tenancy."):
+            return value
+    return None
+
+
 def build(method: str, region: str, config_file: str, profile: str) -> Tuple[dict, Optional[object], Optional[str]]:
     """Return (oci_config, signer, tenancy_id)."""
     import oci  # imported lazily so `validate --offline` works without credentials
@@ -89,15 +97,20 @@ def build(method: str, region: str, config_file: str, profile: str) -> Tuple[dic
 
         if method == "cloud_shell":
             token_file = CLOUD_SHELL_TOKEN
+            file_tenancy = None
             try:
                 cfg = oci.config.from_file(os.path.expanduser(config_file), profile)
                 token_file = cfg.get("delegation_token_file", token_file)
+                file_tenancy = cfg.get("tenancy")
             except Exception:  # noqa: BLE001 - Cloud Shell config is optional
                 pass
             with open(os.path.expanduser(token_file), encoding="utf-8") as fh:
                 token = fh.read().strip()
             signer = oci.auth.signers.InstancePrincipalsDelegationTokenSigner(delegation_token=token)
-            return {"region": region, "tenancy": signer.tenancy_id}, signer, signer.tenancy_id
+            # The signer's own tenancy is the Cloud Shell service's, not the user's:
+            # take the user's tenancy from the environment/config, as the OCI CLI does.
+            tenancy = cloud_shell_tenancy(file_tenancy) or signer.tenancy_id
+            return {"region": region, "tenancy": tenancy}, signer, tenancy
     except OkeFoundationError:
         raise
     except Exception as exc:  # noqa: BLE001 - surface any SDK auth error as a clean message

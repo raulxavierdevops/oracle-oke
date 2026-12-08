@@ -149,6 +149,8 @@ Qualquer máquina com o **OCI CLI já configurado** funciona da mesma forma. A f
 | Session token (`oci session authenticate`) | `OCI_CLI_AUTH=security_token` | `--auth security_token` |
 | Perfil do `~/.oci/config` | padrão | `--auth api_key --profile <perfil>` |
 
+No Cloud Shell, a tenancy vem de `OCI_TENANCY` (ou do `tenancy` em `/etc/oci/config`), como no OCI CLI. Se a listagem de compartments falhar no assistente, cole o OCID do compartment (Console → Identity → Compartments).
+
 ## Security Lists: stateful ou stateless?
 
 | | NSG (padrão) | Security List stateful | Security List stateless |

@@ -206,7 +206,11 @@ class Wizard:
     def step_compartment(self) -> None:
         p = self.p
         p.section(3, "Compartment")
-        comps = self.gw.list_compartments()
+        try:
+            comps = self.gw.list_compartments()
+        except Exception as exc:  # noqa: BLE001 - listing is a convenience: fall back to typing the OCID
+            p.info(f"Não foi possível listar os compartments ({_first_line(exc)}).")
+            comps = []
         if comps:
             choice = p.choose(
                 "Compartment de destino:",
@@ -542,3 +546,8 @@ def render_yaml(cfg: Dict[str, Any]) -> str:
              "node_pools", "freeform_tags"]
     ordered = {k: cfg[k] for k in order if k in cfg}
     return header + yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True, default_flow_style=False)
+
+
+def _first_line(exc: Exception) -> str:
+    text = str(exc).strip().splitlines()
+    return (text[0] if text else type(exc).__name__)[:160]

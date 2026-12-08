@@ -161,3 +161,24 @@ def test_auth_detection(monkeypatch):
     assert auth.detect_method() == "cloud_shell"
     monkeypatch.setenv("OCI_REGION", "sa-vinhedo-1")
     assert auth.default_region("cloud_shell", "/inexistente", "DEFAULT") == "sa-vinhedo-1"
+
+
+def test_cloud_shell_tenancy_from_environment(monkeypatch):
+    monkeypatch.setenv("OCI_TENANCY", "ocid1.tenancy.oc1..usuario")
+    assert auth.cloud_shell_tenancy("ocid1.tenancy.oc1..arquivo") == "ocid1.tenancy.oc1..usuario"
+    monkeypatch.delenv("OCI_TENANCY")
+    monkeypatch.delenv("OCI_CLI_TENANCY", raising=False)
+    assert auth.cloud_shell_tenancy("ocid1.tenancy.oc1..arquivo") == "ocid1.tenancy.oc1..arquivo"
+    assert auth.cloud_shell_tenancy(None) is None
+
+
+def test_compartment_listing_error_falls_back_to_ocid(gw, tmp_path, monkeypatch, capsys):
+    def fail():
+        raise RuntimeError("404 NotAuthorizedOrNotFound")
+
+    monkeypatch.setattr(gw, "list_compartments", fail)
+    answers = DEFAULTS_NEW_VCN + ["n"]
+    answers[2] = "ocid1.compartment.oc1..aaaadev"
+    code, out, data = run_wizard(gw, answers, tmp_path, monkeypatch, capsys)
+    assert "Não foi possível listar" in out
+    assert data["compartment_ocid"] == "ocid1.compartment.oc1..aaaadev"
