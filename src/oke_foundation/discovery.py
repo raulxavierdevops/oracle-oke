@@ -7,7 +7,7 @@ from typing import Callable, List, Optional, Tuple
 from . import config as C
 from . import netcalc
 from .gateway import CloudGateway
-from .model import TAG_KEY, Findings, Inventory
+from .model import TAG_INSTANCE, TAG_KEY, Findings, Inventory
 
 Log = Callable[[str], None]
 
@@ -48,6 +48,9 @@ def discover(cfg: C.Config, gw: CloudGateway, log: Log = _noop) -> Inventory:
     for snap in gw.find_managed(cfg.deployment, cfg.network_compartment, cfg.cluster_compartment, vcn_ids):
         addr = snap.tags.get(TAG_KEY)
         if not addr:
+            continue
+        if snap.tags.get(TAG_INSTANCE) != cfg.instance_id:
+            inv.foreign.append(snap)
             continue
         if addr in seen:
             inv.duplicates.append(f"{addr}: {seen[addr]} e {snap.id}")
@@ -110,6 +113,13 @@ def validate_online(cfg: C.Config, inv: Inventory) -> Findings:
     net = cfg.network
     for dup in inv.duplicates:
         f.error(f"Recurso gerenciado duplicado ({dup}). Remova a duplicata manualmente antes de continuar")
+    if inv.foreign:
+        owners = sorted({s.tags.get(TAG_INSTANCE) or "(sem instance_id)" for s in inv.foreign})
+        f.error(
+            f"Já existem {len(inv.foreign)} recurso(s) da implantação '{cfg.deployment}' criados por outra "
+            f"configuração (instance_id {', '.join(owners)}). Para não alterá-los nem removê-los, escolha outro "
+            "'deployment'. Se a implantação é sua, use o mesmo instance_id do arquivo original"
+        )
 
     if net.mode == "extend" and inv.vcn:
         vcn_cidrs = inv.vcn.attrs["cidr_blocks"]

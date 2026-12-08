@@ -6,12 +6,12 @@ resources already created (found by tag) and continues from there.
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, List
+from typing import Any, Callable, Dict, List
 
 from . import planner as P
 from .config import Config
 from .gateway import CloudGateway
-from .model import KIND_ORDER, TAG_DEPLOYMENT, TAG_KEY, Inventory, Resource, Snapshot
+from .model import KIND_ORDER, TAG_DEPLOYMENT, TAG_INSTANCE, TAG_KEY, Inventory, Resource, Snapshot
 
 Log = Callable[[str], None]
 
@@ -19,6 +19,7 @@ Log = Callable[[str], None]
 def tags_for(cfg: Config, address: str) -> Dict[str, str]:
     tags = dict(cfg.freeform_tags)
     tags[TAG_DEPLOYMENT] = cfg.deployment
+    tags[TAG_INSTANCE] = cfg.instance_id
     tags[TAG_KEY] = address
     return tags
 
@@ -65,6 +66,8 @@ def apply(plan: P.Plan, cfg: Config, inv: Inventory, gw: CloudGateway, log: Log)
                 log(f"  ~ {action.address}: {'; '.join(action.changes)}")
                 attrs = _attrs_for_api(action.resource, ids)
                 attrs["name"] = action.resource.name
+                if action.kind == "node_pool":
+                    _node_pool_update_attrs(attrs, action)
                 gw.update(action.kind, action.snapshot.id, attrs)
         elif action.op == P.DELETE:
             log(f"  - {action.address} ({action.name}) removendo...")
@@ -98,3 +101,15 @@ def destroy(inv: Inventory, gw: CloudGateway, log: Log) -> None:
     for snap in ordered:
         log(f"  - {snap.address} ({snap.name}) removendo...")
         gw.delete(snap.kind, snap.id)
+
+
+def _node_pool_update_attrs(attrs: Dict[str, Any], action) -> None:
+    """Keep what the user did not ask to change: the running image (unless the image
+    was set explicitly or the shape changed, which may need another architecture)
+    and the running boot volume size."""
+    snap = action.snapshot.attrs
+    attrs["cycle"] = P.CYCLE_NOTE in action.changes
+    if not attrs.get("image_explicit") and attrs.get("shape") == snap.get("shape") and snap.get("image_id"):
+        attrs["image_id"] = snap["image_id"]
+    if not attrs.get("boot_volume_gbs"):
+        attrs["boot_volume_gbs"] = snap.get("boot_volume_gbs")

@@ -98,7 +98,7 @@ def _write_state(cfg: C.Config, ids) -> str:
 def cmd_init(args, _factory) -> int:
     template_path = os.path.join(os.path.dirname(__file__), "templates", "config.example.yaml")
     with open(template_path, encoding="utf-8") as fh:
-        template = fh.read()
+        template = fh.read().replace("instance_id: a1b2c3d4", f"instance_id: {C.new_instance_id()}")
     if args.output == "-":
         sys.stdout.write(template)
         return EXIT_OK
@@ -216,9 +216,28 @@ def cmd_apply(args, factory) -> int:
         _write_state(cfg, ids)
         print("\n" + out.outputs(cfg, ids))
         return EXIT_OK
-    if not args.auto_approve and not _confirm("\nAplicar este plano? Digite 'sim' para confirmar:", "sim"):
-        print("Cancelado.")
-        return EXIT_ABORTED
+    deletions = [a for a in plan.actions if a.op == P.DELETE]
+    if deletions:
+        print(out.c(f"\nATENÇÃO: este plano REMOVE {len(deletions)} recurso(s):", "red"))
+        print(out.destroy_list([a.snapshot for a in deletions]))
+        if args.auto_approve and not getattr(args, "allow_delete", False):
+            print(
+                out.c("Recusado:", "red"),
+                "com --auto-approve, remoções só são feitas com --allow-delete.",
+                file=sys.stderr,
+            )
+            return EXIT_INVALID
+    if not args.auto_approve:
+        if deletions:
+            ok = _confirm(
+                f"\nO plano remove recursos. Digite o nome da implantação ('{cfg.deployment}') para confirmar:",
+                cfg.deployment,
+            )
+        else:
+            ok = _confirm("\nAplicar este plano? Digite 'sim' para confirmar:", "sim")
+        if not ok:
+            print("Cancelado.")
+            return EXIT_ABORTED
     print("\nAplicando...")
     started = time.time()
     try:
@@ -242,6 +261,9 @@ def cmd_destroy(args, factory) -> int:
     inv = discovery.discover(cfg, gw, _log if args.verbose else _quiet)
     for dup in inv.duplicates:
         print(out.c("  AVISO ", "yellow") + f"duplicado também será removido: {dup}", file=sys.stderr)
+    if inv.foreign:
+        print(out.c("  AVISO ", "yellow") + f"{len(inv.foreign)} recurso(s) com o mesmo nome de implantação, mas "
+              "de outra configuração (outro instance_id), NÃO serão removidos", file=sys.stderr)
     snaps = executor.destroy_order(inv)
     if not snaps:
         print(f"Nenhum recurso gerenciado pela implantação '{cfg.deployment}' foi encontrado.")
@@ -340,6 +362,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("apply", parents=[common], help="aplica o plano (pede confirmação)")
     p.add_argument("--auto-approve", action="store_true", help="não pede confirmação")
+    p.add_argument("--allow-delete", action="store_true",
+                   help="com --auto-approve, permite que o plano remova recursos")
     p.set_defaults(func=cmd_apply)
 
     p = sub.add_parser("destroy", parents=[common], help="remove somente os recursos criados por esta implantação")

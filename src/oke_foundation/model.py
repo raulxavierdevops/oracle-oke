@@ -21,6 +21,7 @@ KIND_ORDER = [
 NETWORK_KINDS = KIND_ORDER[: KIND_ORDER.index("subnet") + 1]
 
 TAG_DEPLOYMENT = "okef-deployment"
+TAG_INSTANCE = "okef-instance"  # unique id of the configuration that owns the resource
 TAG_KEY = "okef-key"
 
 # Placeholder for the "All <region> Services in Oracle Services Network" service.
@@ -118,6 +119,7 @@ class Inventory:
     existing_subnets: Dict[str, Snapshot] = field(default_factory=dict)  # role -> snapshot
     vcn_subnets: List[Snapshot] = field(default_factory=list)  # all subnets in the VCN
     managed: Dict[str, Snapshot] = field(default_factory=dict)  # address -> snapshot
+    foreign: List[Snapshot] = field(default_factory=list)  # same deployment name, other instance_id
     duplicates: List[str] = field(default_factory=list)
     kubernetes_versions: List[str] = field(default_factory=list)
     availability_domains: List[str] = field(default_factory=list)

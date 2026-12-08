@@ -1,3 +1,4 @@
+import re
 """Wizard flows with scripted answers ('' = accept the recommended default)."""
 import yaml
 from conftest import existing_vcn
@@ -43,6 +44,7 @@ def test_recommended_path(gw, tmp_path, monkeypatch, capsys):
     assert code == 0
     assert "v1.34.1  (mais recente)" in out
     assert data["network"]["mode"] == "create"
+    assert re.fullmatch(r"[a-z0-9]{8}", data["instance_id"])
     assert data["network"]["subnets"]["pods"]["cidr"] == "10.0.64.0/18"
     assert data["cluster"]["kubernetes_version"] == "v1.34.1"
     assert data["security"] == {"nsgs": True, "security_lists": "none"}

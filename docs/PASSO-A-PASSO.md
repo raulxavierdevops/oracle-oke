@@ -127,6 +127,9 @@ kubectl get nodes
 ## 7. Alterar ou remover
 
 - **Alterar:** edite o `oke-foundation.yaml` (por exemplo, `size` ou `name` do node pool, CIDRs de acesso ou `security_lists`) e rode `plan` e depois `apply`. Só a diferença é aplicada.
+  - Shape, OCPU, memória, disco, imagem, labels, ADs e chave SSH do node pool também são aplicados: os nodes são substituídos um a um, com um node extra durante a troca. O plano avisa com "nodes substituídos gradualmente".
+  - Se o plano **remover** algo, o `apply` pede o nome da implantação para confirmar. Em automação, `--auto-approve` só remove com `--allow-delete`.
+  - Não altere nem apague o `instance_id`: é ele que identifica os recursos desta configuração. Outra configuração com o mesmo nome de implantação é bloqueada no `plan`.
 - **Remover:**
 
   ```bash

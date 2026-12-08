@@ -1,6 +1,7 @@
 # Cenário 5: VCN existente; reaproveita a subnet corporativa de load balancers
 # e cria as demais. Regras em NSGs e também em Security Lists stateful.
 deployment: app-oke
+instance_id: a5000005
 region: sa-saopaulo-1
 compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
 cni: OCI_VCN_IP_NATIVE

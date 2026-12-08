@@ -1,5 +1,6 @@
 # Cenário 1: somente a fundação de rede (sem cluster), pronta para OCI VCN-Native.
 deployment: rede-oke
+instance_id: r0de0001
 region: sa-saopaulo-1
 compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
 cni: OCI_VCN_IP_NATIVE

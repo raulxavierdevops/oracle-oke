@@ -1,3 +1,4 @@
+import copy
 """End-to-end flows through the CLI against the in-memory fake OCI."""
 import json
 
@@ -171,8 +172,42 @@ def test_disable_internet_egress_removes_nat(run, base, gw):
     assert o["nat_gateway.nat"] == "delete"
     assert o["nsg.workers"] == "update"
     code, _, err = run(base, gw, "apply", "--auto-approve")
+    assert code == 2 and "--allow-delete" in err, "remoção sem --allow-delete é recusada"
+    assert "nat_gateway" in kinds(gw)
+    code, _, err = run(base, gw, "apply", "--auto-approve", "--allow-delete")
     assert code == 0, err
     assert "nat_gateway" not in kinds(gw)
+
+
+def test_apply_with_deletions_requires_typing_deployment_name(run, base, gw, monkeypatch):
+    run(base, gw, "apply", "--auto-approve")
+    base["access"] = {"workers_internet_egress": False}
+    monkeypatch.setattr("builtins.input", lambda _: "sim")
+    code, out, _ = run(base, gw, "apply")
+    assert code == 3 and "REMOVE 1 recurso" in out and "nat_gateway.nat" in out
+    assert "nat_gateway" in kinds(gw)
+    monkeypatch.setattr("builtins.input", lambda _: "test-oke")
+    code, _, err = run(base, gw, "apply")
+    assert code == 0, err
+    assert "nat_gateway" not in kinds(gw)
+
+
+def test_same_deployment_name_other_instance_is_blocked(run, base, gw):
+    run(base, gw, "apply", "--auto-approve")
+    before = len(gw.managed())
+    other = copy.deepcopy(base)
+    other["instance_id"] = "z9999999"
+    code, _, err = run(other, gw, "plan")
+    assert code == 2 and "t0000001" in err
+    code, out, err = run(other, gw, "destroy", "--auto-approve")
+    assert code == 0 and "NÃO serão removidos" in err
+    assert len(gw.managed()) == before, "destroy de outra configuração não toca nos recursos"
+
+
+def test_missing_instance_id_suggests_one(run, base, gw):
+    del base["instance_id"]
+    code, _, err = run(base, gw, "validate", "--offline")
+    assert code == 2 and "instance_id:" in err
 
 
 def test_destroy_removes_everything_in_order(run, base, gw):
@@ -289,3 +324,50 @@ def test_extend_dns_label_conflict(run, base, gw):
     cfg["network"]["subnets"]["api"]["dns_label"] = "k8sapi"
     code, _, err = run(cfg, gw, "plan")
     assert code == 0, err
+
+
+def test_node_pool_shape_change_cycles_nodes(run, base, gw):
+    run(base, gw, "apply", "--auto-approve")
+    pool_id = gw.by_key("node_pool.general")["id"]
+    base["node_pools"]["general"].update({"shape": "VM.Standard.A1.Flex", "ocpus": 4, "memory_gbs": 24})
+    _, plan = plan_json(run, base, gw)
+    action = next(a for a in plan["actions"] if a["address"] == "node_pool.general")
+    assert action["op"] == "update"
+    assert action["changes"][0] == "shape: VM.Standard.E5.Flex -> VM.Standard.A1.Flex"
+    assert any(c.startswith("recursos:") for c in action["changes"])
+    assert any("substituídos gradualmente" in c for c in action["changes"])
+    code, _, err = run(base, gw, "apply", "--auto-approve")
+    assert code == 0, err
+    pool = gw.by_key("node_pool.general")
+    assert pool["id"] == pool_id and gw.cycled == 1
+    assert pool["attrs"]["shape"] == "VM.Standard.A1.Flex" and pool["attrs"]["ocpus"] == 4
+    assert pool["attrs"]["image_id"] == "ocid1.image.oc1..arm", "shape ARM troca para imagem ARM"
+    _, plan = plan_json(run, base, gw)
+    assert ops(plan)["node_pool.general"] == "noop"
+
+
+def test_node_pool_labels_keep_running_image(run, base, gw):
+    run(base, gw, "apply", "--auto-approve")
+    gw.by_key("node_pool.general")["attrs"]["image_id"] = "ocid1.image.oc1..old"  # imagem mais antiga em uso
+    base["node_pools"]["general"]["labels"] = {"tier": "app"}
+    _, plan = plan_json(run, base, gw)
+    action = next(a for a in plan["actions"] if a["address"] == "node_pool.general")
+    assert action["changes"][0] == "labels" and "imagem" not in action["changes"]
+    run(base, gw, "apply", "--auto-approve")
+    pool = gw.by_key("node_pool.general")
+    assert pool["attrs"]["labels"] == {"tier": "app"}
+    assert pool["attrs"]["image_id"] == "ocid1.image.oc1..old", "imagem não escolhida pelo usuário é mantida"
+
+
+def test_node_pool_resize_does_not_cycle(run, base, gw):
+    run(base, gw, "apply", "--auto-approve")
+    base["node_pools"]["general"]["size"] = 4
+    run(base, gw, "apply", "--auto-approve")
+    assert getattr(gw, "cycled", 0) == 0
+
+
+def test_node_pool_max_pods_change_is_blocked(run, base, gw):
+    run(base, gw, "apply", "--auto-approve")
+    base["node_pools"]["general"]["max_pods_per_node"] = 60
+    code, _, err = run(base, gw, "plan")
+    assert code == 2 and "max_pods_per_node" in err and "novo node pool" in err

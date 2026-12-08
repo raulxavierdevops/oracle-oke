@@ -212,6 +212,7 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
             "nsg_ids": nsg(R.NSG_WORKERS),
             "cni_type": cfg.cni,
             "image_id": image,
+            "image_explicit": bool(pool.image_ocid),
             "boot_volume_gbs": pool.boot_volume_gbs,
             "labels": dict(pool.labels),
             "ssh_public_key": pool.ssh_public_key,

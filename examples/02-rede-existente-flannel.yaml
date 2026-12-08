@@ -1,6 +1,7 @@
 # Cenário 2: cluster Flannel usando subnets já existentes.
 # A ferramenta cria apenas os NSGs, o cluster e o node pool.
 deployment: app-flannel
+instance_id: f1a00002
 region: sa-saopaulo-1
 compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
 cni: FLANNEL_OVERLAY

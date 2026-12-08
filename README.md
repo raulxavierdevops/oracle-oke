@@ -44,7 +44,7 @@ oke-foundation apply -c oke-foundation.yaml
 | `init` | arquivo de referência com todas as opções comentadas |
 | `validate [--offline]` | valida a configuração (estática e contra a OCI) |
 | `plan [-v] [--json] [--detailed-exitcode]` | o que será criado, alterado ou removido (`-v` lista as regras de NSG) |
-| `apply [--auto-approve]` | aplica o plano |
+| `apply [--auto-approve] [--allow-delete]` | aplica o plano; remoções exigem digitar o nome da implantação ou `--allow-delete` |
 | `output [--json]` | OCIDs gerenciados e comando `oci ce cluster create-kubeconfig` |
 | `destroy [--auto-approve]` | remove os recursos da implantação |
 

@@ -14,6 +14,7 @@ COMPARTMENT = "ocid1.compartment.oc1..aaaatest"
 
 BASE = {
     "deployment": "test-oke",
+    "instance_id": "t0000001",
     "region": "sa-saopaulo-1",
     "compartment_ocid": COMPARTMENT,
     "cni": "OCI_VCN_IP_NATIVE",

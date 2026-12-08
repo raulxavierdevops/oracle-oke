@@ -1,5 +1,6 @@
 # Cenário 3: provisionamento completo (rede nova + cluster OCI VCN-Native).
 deployment: prd-oke
+instance_id: p7d00003
 region: sa-saopaulo-1
 compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
 cni: OCI_VCN_IP_NATIVE

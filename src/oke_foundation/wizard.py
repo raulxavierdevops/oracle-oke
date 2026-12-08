@@ -198,6 +198,9 @@ class Wizard:
             "oke-dev",
             validate=lambda n: None if C._DEPLOYMENT.match(n) else "Use 2-30 caracteres minúsculos, dígitos ou '-'",
         )
+        self.cfg["instance_id"] = C.new_instance_id()
+        p.info(f"Identificador único gerado: {self.cfg['instance_id']} (mantenha-o no arquivo; evita conflito com")
+        p.info("outra implantação de mesmo nome no compartment)")
 
     # ---- 3 ------------------------------------------------------------
     def step_compartment(self) -> None:
@@ -535,7 +538,7 @@ def render_yaml(cfg: Dict[str, Any]) -> str:
         "# Revise e ajuste à vontade; depois: oke-foundation plan -c <arquivo>\n"
         "# Referência de todas as opções: oke-foundation init -o -\n\n"
     )
-    order = ["deployment", "region", "compartment_ocid", "cni", "network", "security", "access", "cluster",
+    order = ["deployment", "instance_id", "region", "compartment_ocid", "cni", "network", "security", "access", "cluster",
              "node_pools", "freeform_tags"]
     ordered = {k: cfg[k] for k in order if k in cfg}
     return header + yaml.safe_dump(ordered, sort_keys=False, allow_unicode=True, default_flow_style=False)

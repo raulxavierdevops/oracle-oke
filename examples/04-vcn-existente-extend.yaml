@@ -1,6 +1,7 @@
 # Cenário 4: complementar uma VCN existente (comportamento do script original),
 # criando subnets, route tables e NSGs. Gateways existentes são reutilizados.
 deployment: hml-oke
+instance_id: h3e00004
 region: sa-saopaulo-1
 compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
 cni: FLANNEL_OVERLAY

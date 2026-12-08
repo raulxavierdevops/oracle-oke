@@ -84,7 +84,7 @@ def test_switch_from_nsg_only_to_security_lists(run, base, gw):
     assert plan["subnet.workers"]["op"] == "update"
     assert plan["subnet.workers"]["changes"] == ["associação: security lists"]
     assert plan["security_list.empty"]["op"] == "delete"
-    code, _, err = run(base, gw, "apply", "--auto-approve")
+    code, _, err = run(base, gw, "apply", "--auto-approve", "--allow-delete")
     assert code == 0, err
     assert set(a["op"] for a in ops(run, base, gw).values()) == {"noop"}
 

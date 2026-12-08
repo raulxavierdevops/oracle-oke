@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import secrets
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Union
 
@@ -30,6 +31,12 @@ _OCID = re.compile(r"^ocid1\.[a-z0-9]+\.[a-z0-9-]+\.[a-z0-9-]*(\.[a-z0-9_-]+)+$"
 _DEPLOYMENT = re.compile(r"^[a-z][a-z0-9-]{1,29}$")
 _DNS_LABEL = re.compile(r"^[a-z][a-z0-9]{0,14}$")
 _K8S_VERSION = re.compile(r"^v\d+\.\d+\.\d+$")
+_INSTANCE_ID = re.compile(r"^[a-z0-9]{8}$")
+
+
+def new_instance_id() -> str:
+    """8 chars, starting with a letter so YAML never reads it as a number."""
+    return secrets.choice("abcdefghijklmnopqrstuvwxyz") + secrets.token_hex(4)[:7]
 
 
 @dataclass
@@ -104,6 +111,9 @@ class Config:
     region: str
     compartment_ocid: str
     cni: str
+    # Identificador único desta configuração (gerado pelo wizard/init). Distingue
+    # implantações com o mesmo nome; quem compartilha o arquivo compartilha a posse.
+    instance_id: Optional[str] = None
     network: NetworkConfig = field(default_factory=NetworkConfig)
     access: AccessConfig = field(default_factory=AccessConfig)
     security: SecurityConfig = field(default_factory=SecurityConfig)
@@ -191,6 +201,8 @@ def _build(cls, data: Any, path: str):
 
 
 def from_dict(data: Dict[str, Any]) -> Config:
+    if data.get("instance_id") is not None:
+        data = dict(data, instance_id=str(data["instance_id"]))
     cfg = _build(Config, data, "")
     net = cfg.network
     if net.mode in ("create", "extend") and not net.subnets and not net.existing_subnets:
@@ -250,6 +262,13 @@ def validate_static(cfg: Config) -> Findings:
 
     if not _DEPLOYMENT.match(cfg.deployment):
         f.error("deployment: use 2-30 caracteres minúsculos, dígitos ou '-', começando por letra")
+    if cfg.instance_id is None:
+        f.error(
+            f"instance_id ausente. Adicione ao arquivo a linha 'instance_id: {new_instance_id()}' "
+            "(identificador único desta implantação; mantenha-o enquanto ela existir)"
+        )
+    elif not _INSTANCE_ID.match(str(cfg.instance_id)):
+        f.error("instance_id: use 8 caracteres minúsculos ou dígitos (ex.: 3fa9c2d1)")
     if cfg.cni not in CNI_TYPES:
         f.error(f"cni: valor '{cfg.cni}' inválido; use {' ou '.join(CNI_TYPES)}")
     if net.mode not in NETWORK_MODES:

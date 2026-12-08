@@ -8,6 +8,7 @@ from .model import KIND_ORDER, OSN, Findings, Inventory, Ref, Resource, Snapshot
 from .rules import Peer, Rule
 
 CREATE, UPDATE, DELETE, NOOP, EXISTING = "create", "update", "delete", "noop", "existing"
+CYCLE_NOTE = "nodes substituídos gradualmente (1 extra por vez, nenhum indisponível)"
 
 
 @dataclass
@@ -172,8 +173,49 @@ def _diff(r: Resource, snap: Snapshot, resolve, findings: Findings) -> List[str]
             changes.append(f"nome: {snap.name} -> {r.name}")
         if a["size"] != s.get("size"):
             changes.append(f"size: {s.get('size')} -> {a['size']}")
+        node_changes = _node_pool_changes(a, s)
+        if a.get("max_pods_per_node") and s.get("max_pods_per_node") and a["max_pods_per_node"] != s["max_pods_per_node"]:
+            findings.error(
+                f"{r.address}: max_pods_per_node não pode ser alterado ({s['max_pods_per_node']} -> "
+                f"{a['max_pods_per_node']}); crie um novo node pool com o valor desejado e remova o antigo"
+            )
+        if a["kubernetes_version"] != s.get("kubernetes_version"):
+            findings.warn(
+                f"{r.address}: versão dos nodes {s.get('kubernetes_version')} difere de {a['kubernetes_version']}; "
+                "upgrade está fora do escopo desta ferramenta"
+            )
+        if node_changes:
+            changes += node_changes + [CYCLE_NOTE]
         return changes
     return []
+
+
+def _num(v):
+    return None if v is None else float(v)
+
+
+def _node_pool_changes(a: dict, s: dict) -> List[str]:
+    """Changes that only apply to new nodes, so they require cycling the pool."""
+    changes = []
+    shape_changed = a["shape"] != s.get("shape")
+    if shape_changed:
+        changes.append(f"shape: {s.get('shape')} -> {a['shape']}")
+    if a.get("ocpus") and (_num(a["ocpus"]), _num(a["memory_gbs"])) != (_num(s.get("ocpus")), _num(s.get("memory_gbs"))):
+        changes.append(
+            f"recursos: {s.get('ocpus')} OCPU/{s.get('memory_gbs')} GB -> {a['ocpus']:g} OCPU/{a['memory_gbs']:g} GB"
+        )
+    if a.get("image_explicit") and a["image_id"] != s.get("image_id"):
+        changes.append("imagem")
+    if a.get("boot_volume_gbs") and a["boot_volume_gbs"] != s.get("boot_volume_gbs"):
+        changes.append(f"boot volume: {s.get('boot_volume_gbs')} -> {a['boot_volume_gbs']} GB")
+    if (a.get("labels") or {}) != (s.get("labels") or {}):
+        changes.append("labels")
+    if (a.get("ssh_public_key") or "").strip() != (s.get("ssh_public_key") or "").strip():
+        changes.append("chave SSH")
+    want_ads = sorted(p["availability_domain"] for p in a["placement"])
+    if s.get("ads") is not None and want_ads != sorted(s["ads"]):
+        changes.append(f"ADs: {len(s['ads'])} -> {len(want_ads)}")
+    return changes
 
 
 def rules_to_sync(rules: List[Rule], snap_rules, resolve):

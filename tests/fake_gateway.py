@@ -62,6 +62,8 @@ class FakeGateway(CloudGateway):
             attrs["rules"] = [
                 (r["destination"], r["destination_type"], r["network_entity_id"]) for r in o["attrs"].get("rules", [])
             ]
+        if o["kind"] == "node_pool":
+            attrs["ads"] = sorted(p["availability_domain"] for p in o["attrs"]["placement"])
         return Snapshot(o["kind"], oid, o["name"], attrs, dict(o["tags"]), o["compartment"])
 
     # ---- discovery ------------------------------------------------------
@@ -140,6 +142,10 @@ class FakeGateway(CloudGateway):
         elif kind == "node_pool":
             obj["attrs"]["size"] = attrs["size"]
             obj["name"] = attrs.get("name") or obj["name"]
+            self.cycled = getattr(self, "cycled", 0) + bool(attrs.get("cycle"))
+            if attrs.get("cycle"):
+                for k in ("shape", "ocpus", "memory_gbs", "image_id", "boot_volume_gbs", "labels", "ssh_public_key", "placement"):
+                    obj["attrs"][k] = attrs[k]
         else:
             raise OkeFoundationError(f"update não suportado: {kind}")
 

@@ -175,3 +175,52 @@ def test_update_node_pool_name_and_size(gw):
     gw.update("node_pool", "np", {"size": 2, "name": "pool-producao"})
     details = gw.ce_ops.update_node_pool_and_wait_for_state.call_args.args[1]
     assert details.name == "pool-producao" and details.node_config_details.size == 2
+
+
+def test_node_pool_update_details():
+    from oke_foundation.oci_gateway import node_pool_update_details
+
+    base = {"name": "p", "size": 3}
+    d = node_pool_update_details(dict(base))
+    assert d.node_pool_cycling_details is None and d.node_shape is None and d.node_config_details.size == 3
+
+    d = node_pool_update_details(
+        dict(
+            base,
+            cycle=True,
+            shape="VM.Standard.E5.Flex",
+            ocpus=2,
+            memory_gbs=16,
+            image_id="ocid1.image.oc1..x",
+            boot_volume_gbs=None,
+            labels={"a": "b"},
+            ssh_public_key=None,
+            placement=[{"availability_domain": "AD-1", "subnet_id": "ocid1.subnet.oc1..s"}],
+        )
+    )
+    assert d.node_pool_cycling_details.is_node_cycling_enabled
+    assert (d.node_pool_cycling_details.maximum_surge, d.node_pool_cycling_details.maximum_unavailable) == ("1", "0")
+    assert d.node_shape_config.ocpus == 2 and d.node_source_details.image_id == "ocid1.image.oc1..x"
+    assert d.node_config_details.placement_configs[0].subnet_id == "ocid1.subnet.oc1..s"
+    assert d.initial_node_labels[0].key == "a"
+
+
+def test_node_pool_attrs_from_sdk():
+    from oci.container_engine import models as m
+    from oke_foundation.oci_gateway import node_pool_attrs
+
+    np = m.NodePoolSummary(
+        kubernetes_version="v1.34.1",
+        node_shape="VM.Standard.E5.Flex",
+        node_shape_config=m.NodeShapeConfig(ocpus=2.0, memory_in_gbs=16.0),
+        node_source_details=m.NodeSourceViaImageDetails(image_id="img", boot_volume_size_in_gbs=100),
+        initial_node_labels=[m.KeyValue(key="k", value="v")],
+        node_config_details=m.NodePoolNodeConfigDetails(
+            size=3,
+            placement_configs=[m.NodePoolPlacementConfigDetails(availability_domain="AD-2", subnet_id="s")],
+            node_pool_pod_network_option_details=m.OciVcnIpNativeNodePoolPodNetworkOptionDetails(max_pods_per_node=31),
+        ),
+    )
+    a = node_pool_attrs(np, "cl")
+    assert a["size"] == 3 and a["ocpus"] == 2.0 and a["image_id"] == "img" and a["boot_volume_gbs"] == 100
+    assert a["labels"] == {"k": "v"} and a["ads"] == ["AD-2"] and a["max_pods_per_node"] == 31

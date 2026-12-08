@@ -14,6 +14,9 @@
 
 # Nome único da implantação (prefixo dos recursos e valor da tag). Não altere depois de criar.
 deployment: dev-oke
+# Identificador único desta configuração (gerado pelo 'init'/'wizard'). Recursos com o
+# mesmo 'deployment' mas outro instance_id são de outra pessoa e nunca são alterados.
+instance_id: a1b2c3d4
 region: sa-saopaulo-1
 # Compartment de destino. Não use o compartment raiz (tenancy).
 compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo

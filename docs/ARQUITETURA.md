@@ -88,14 +88,18 @@ O fluxo é sempre **carregar → validar (estático) → descobrir → validar (
 | Tag (freeform) | Valor |
 | --- | --- |
 | `okef-deployment` | nome da implantação (`deployment`) |
+| `okef-instance` | identificador aleatório da configuração (`instance_id`, 8 caracteres), gerado pelo `wizard` e pelo `init` |
 | `okef-key` | endereço lógico, ex.: `subnet.workers`, `nsg.api`, `node_pool.general` |
+
+O `instance_id` evita colisão de nomes: se outra pessoa usar o mesmo `deployment` no mesmo compartment, os recursos dela têm outro `okef-instance`. O `plan` e o `apply` param com erro (indicando o `instance_id` dono dos recursos), e o `destroy` ignora esses recursos com um aviso. Para assumir uma implantação existente, use o `instance_id` original no arquivo.
 
 Consequências:
 
 - **Reexecução:** a descoberta encontra os recursos pelas tags e o plano mostra `=` (sem alteração). Nada é duplicado.
 - **Retomada após falha:** cada recurso é marcado ao ser criado. Se a execução parar no meio, o próximo `apply` reaproveita o que já existe e continua.
 - **Correção de drift:** regras de NSG e rotas alteradas manualmente são detectadas e restauradas. O `size` e o nome (`name`) dos node pools são reconciliados sem recriar o pool.
-- **Remoção de órfãos:** um recurso gerenciado que deixa de ser necessário é removido no `apply`. Exemplos: o NAT quando `workers_internet_egress: false`, ou um node pool retirado da configuração.
+- **Mudanças em node pools:** `shape`, `ocpus`/`memory_gbs`, `image_ocid`, `boot_volume_gbs`, `labels`, `availability_domains` e `ssh_public_key` são aplicados no mesmo pool com *node cycling* (`maximum_surge=1`, `maximum_unavailable=0`): um node novo entra antes de cada node antigo sair. A imagem em uso só muda quando `image_ocid` é definido ou quando o shape muda (por exemplo, x86 → ARM exige outra imagem). `size` e `name` sozinhos não substituem nodes. `max_pods_per_node` não é alterável no OKE: o plano falha e sugere criar outro node pool.
+- **Remoção de órfãos:** um recurso gerenciado que deixa de ser necessário é removido no `apply`. Exemplos: o NAT quando `workers_internet_egress: false`, ou um node pool retirado da configuração. Quando o plano remove algo, o `apply` lista as remoções em vermelho e pede o nome da implantação, em vez de `sim`. Com `--auto-approve`, a execução é recusada (código 2) sem `--allow-delete`.
 - **Mudanças bloqueadas:** CIDR de subnet e **CNI do cluster** (imutável no OKE). O plano falha com uma explicação, em vez de recriar o recurso.
 - **`destroy`:** remove apenas recursos com a tag da implantação, na ordem inversa de dependência (node pools → cluster → subnets → NSGs → route tables → gateways → VCN). Antes, esvazia as regras dos NSGs, porque um NSG referenciado por outro não pode ser removido. Recursos descobertos (VCN, gateways e subnets pré-existentes) nunca entram na lista.
 - **Registro local:** `.oke-foundation/<deployment>.json` guarda os OCIDs após o `apply`, apenas para consulta.
@@ -192,9 +196,11 @@ pytest
 1. **Execução contra uma tenancy de teste**, pelo Cloud Shell, com o `wizard` e os 5 exemplos, incluindo `destroy`. Também é preciso confirmar no Cloud Shell real a detecção de autenticação e região, e a versão do Python. Os pontos com maior risco de divergência em relação à API real:
    - nomes das imagens OKE usados na seleção automática;
    - estados de ciclo de vida usados pelos waiters;
-   - `entity_type` retornado nos work requests de cluster e node pool.
-2. Conferir as regras de NSG novamente contra a documentação Oracle vigente.
-3. Policies IAM mínimas por cenário, documentadas no README (rede e cluster em compartments diferentes).
+   - `entity_type` retornado nos work requests de cluster e node pool;
+   - *node cycling* em clusters `BASIC_CLUSTER` (a documentação da Oracle o associa a `ENHANCED_CLUSTER`; em BASIC a OCI pode recusar o update ou trocar a configuração só para nodes novos).
+2. Sem trava para `apply` concorrente na mesma implantação, e sem verificação prévia de limites de serviço (quotas).
+3. Conferir as regras de NSG novamente contra a documentação Oracle vigente.
+4. Policies IAM mínimas por cenário, documentadas no README (rede e cluster em compartments diferentes).
 
 ## 12. Licenciamento
 

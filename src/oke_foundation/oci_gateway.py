@@ -181,14 +181,7 @@ class OciGateway(CloudGateway):
             )
             for np in _list_all(self.ce.list_node_pools, cluster_compartment, cluster_id=c.id):
                 if mine(np):
-                    size = np.node_config_details.size if np.node_config_details else None
-                    out.append(
-                        self._snap(
-                            "node_pool",
-                            np,
-                            {"size": size, "cluster_id": c.id, "kubernetes_version": np.kubernetes_version},
-                        )
-                    )
+                    out.append(self._snap("node_pool", np, node_pool_attrs(np, c.id)))
         return out
 
     def list_compartments(self) -> List[Dict[str, str]]:
@@ -386,10 +379,7 @@ class OciGateway(CloudGateway):
         elif kind == "node_pool":
             wr = self.ce_ops.update_node_pool_and_wait_for_state(
                 resource_id,
-                ce.UpdateNodePoolDetails(
-                    name=attrs.get("name"),
-                    node_config_details=ce.UpdateNodePoolNodeConfigDetails(size=attrs["size"]),
-                ),
+                node_pool_update_details(attrs),
                 wait_for_states=["SUCCEEDED", "FAILED", "CANCELED"],
                 waiter_kwargs=OKE_WAIT,
             ).data
@@ -469,6 +459,60 @@ def _port_range(opts) -> Tuple[Optional[int], Optional[int]]:
     if opts is None or opts.destination_port_range is None:
         return None, None
     return opts.destination_port_range.min, opts.destination_port_range.max
+
+
+def node_pool_attrs(np, cluster_id: str) -> Dict[str, Any]:
+    """Canonical snapshot attributes of a node pool (see planner._diff)."""
+    ncd = np.node_config_details
+    shape_cfg = np.node_shape_config
+    src = np.node_source_details
+    pod_net = getattr(ncd, "node_pool_pod_network_option_details", None) if ncd else None
+    return {
+        "cluster_id": cluster_id,
+        "kubernetes_version": np.kubernetes_version,
+        "size": ncd.size if ncd else None,
+        "shape": np.node_shape,
+        "ocpus": shape_cfg.ocpus if shape_cfg else None,
+        "memory_gbs": shape_cfg.memory_in_gbs if shape_cfg else None,
+        "image_id": getattr(src, "image_id", None) or np.node_image_id,
+        "boot_volume_gbs": getattr(src, "boot_volume_size_in_gbs", None),
+        "labels": {kv.key: kv.value for kv in (np.initial_node_labels or [])},
+        "ads": sorted(p.availability_domain for p in ((ncd.placement_configs if ncd else None) or [])),
+        "ssh_public_key": np.ssh_public_key,
+        "max_pods_per_node": getattr(pod_net, "max_pods_per_node", None),
+    }
+
+
+def node_pool_update_details(a: Dict[str, Any]) -> "ce.UpdateNodePoolDetails":
+    """Name and size always; with a['cycle'], the node configuration too, replacing
+    nodes one at a time (one extra node during the swap, none unavailable)."""
+    if not a.get("cycle"):
+        return ce.UpdateNodePoolDetails(
+            name=a.get("name"), node_config_details=ce.UpdateNodePoolNodeConfigDetails(size=a["size"])
+        )
+    shape_config = None
+    if a.get("ocpus"):
+        shape_config = ce.UpdateNodeShapeConfigDetails(ocpus=a["ocpus"], memory_in_gbs=a["memory_gbs"])
+    return ce.UpdateNodePoolDetails(
+        name=a.get("name"),
+        node_shape=a["shape"],
+        node_shape_config=shape_config,
+        node_source_details=ce.NodeSourceViaImageDetails(
+            source_type="IMAGE", image_id=a["image_id"], boot_volume_size_in_gbs=a.get("boot_volume_gbs")
+        ),
+        initial_node_labels=[ce.KeyValue(key=k, value=v) for k, v in (a.get("labels") or {}).items()],
+        ssh_public_key=a.get("ssh_public_key") or "",
+        node_config_details=ce.UpdateNodePoolNodeConfigDetails(
+            size=a["size"],
+            placement_configs=[
+                ce.NodePoolPlacementConfigDetails(availability_domain=p["availability_domain"], subnet_id=p["subnet_id"])
+                for p in a["placement"]
+            ],
+        ),
+        node_pool_cycling_details=ce.NodePoolCyclingDetails(
+            is_node_cycling_enabled=True, maximum_surge="1", maximum_unavailable="0"
+        ),
+    )
 
 
 def rule_key_from_sdk(r) -> RuleKey:
