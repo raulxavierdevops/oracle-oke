@@ -1,0 +1,144 @@
+"""SDK model construction of OciGateway, with the OCI clients replaced by mocks (no network)."""
+from types import SimpleNamespace
+from unittest import mock
+
+import pytest
+from oci.container_engine import models as ce
+from oci.core import models as core
+
+from oke_foundation import oci_gateway as G
+
+CLUSTER_ATTRS = {
+    "compartment_id": "ocid1.compartment.oc1..c",
+    "vcn_id": "ocid1.vcn.oc1.r.v",
+    "kubernetes_version": "v1.34.1",
+    "type": "BASIC_CLUSTER",
+    "endpoint_subnet_id": "ocid1.subnet.oc1.r.api",
+    "endpoint_public": False,
+    "endpoint_nsg_ids": ["ocid1.nsg.oc1.r.api"],
+    "lb_subnet_ids": ["ocid1.subnet.oc1.r.lb"],
+    "services_cidr": "10.96.0.0/16",
+    "kms_key_id": None,
+}
+
+POOL_ATTRS = {
+    "compartment_id": "ocid1.compartment.oc1..c",
+    "cluster_id": "ocid1.cluster.oc1.r.c",
+    "kubernetes_version": "v1.34.1",
+    "shape": "VM.Standard.E5.Flex",
+    "ocpus": 2,
+    "memory_gbs": 16,
+    "size": 3,
+    "placement": [{"availability_domain": "AD-1", "subnet_id": "ocid1.subnet.oc1.r.w"}],
+    "nsg_ids": ["ocid1.nsg.oc1.r.w"],
+    "image_id": "ocid1.image.oc1..i",
+    "boot_volume_gbs": None,
+    "labels": {"pool": "general"},
+    "ssh_public_key": None,
+}
+
+
+def work_request(entity_type):
+    res = SimpleNamespace(entity_type=entity_type, action_type="CREATED", identifier=f"ocid1.{entity_type}.new")
+    return SimpleNamespace(data=SimpleNamespace(id="wr1", status="SUCCEEDED", resources=[res]))
+
+
+@pytest.fixture
+def gw():
+    g = object.__new__(G.OciGateway)
+    g.region = "sa-saopaulo-1"
+    g.vn, g.vn_ops, g.ce, g.ce_ops = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock()
+    g.ce_ops.create_cluster_and_wait_for_state.return_value = work_request("cluster")
+    g.ce_ops.create_node_pool_and_wait_for_state.return_value = work_request("nodepool")
+    return g
+
+
+@pytest.mark.parametrize(
+    "cni,model,pods_cidr",
+    [
+        ("OCI_VCN_IP_NATIVE", ce.OciVcnIpNativeClusterPodNetworkOptionDetails, None),
+        ("FLANNEL_OVERLAY", ce.FlannelOverlayClusterPodNetworkOptionDetails, "10.244.0.0/16"),
+    ],
+)
+def test_create_cluster_details(gw, cni, model, pods_cidr):
+    attrs = dict(CLUSTER_ATTRS, cni_type=cni, pods_cidr=pods_cidr)
+    assert gw.create("cluster", "c1", attrs, {"t": "v"}) == "ocid1.cluster.new"
+    details = gw.ce_ops.create_cluster_and_wait_for_state.call_args.args[0]
+    assert isinstance(details, ce.CreateClusterDetails)
+    assert isinstance(details.cluster_pod_network_options[0], model)
+    assert details.cluster_pod_network_options[0].cni_type == cni
+    assert details.endpoint_config.nsg_ids == ["ocid1.nsg.oc1.r.api"]
+    assert details.options.service_lb_subnet_ids == ["ocid1.subnet.oc1.r.lb"]
+    assert details.options.kubernetes_network_config.pods_cidr == pods_cidr
+    assert details.freeform_tags == {"t": "v"}
+
+
+def test_create_native_node_pool_details(gw):
+    attrs = dict(
+        POOL_ATTRS,
+        cni_type="OCI_VCN_IP_NATIVE",
+        pod_subnet_ids=["ocid1.subnet.oc1.r.p"],
+        pod_nsg_ids=["ocid1.nsg.oc1.r.p"],
+        max_pods_per_node=31,
+    )
+    assert gw.create("node_pool", "np", attrs, {}) == "ocid1.nodepool.new"
+    d = gw.ce_ops.create_node_pool_and_wait_for_state.call_args.args[0]
+    pod_net = d.node_config_details.node_pool_pod_network_option_details
+    assert isinstance(pod_net, ce.OciVcnIpNativeNodePoolPodNetworkOptionDetails)
+    assert pod_net.pod_subnet_ids == ["ocid1.subnet.oc1.r.p"] and pod_net.max_pods_per_node == 31
+    assert d.node_shape_config.ocpus == 2 and d.node_shape_config.memory_in_gbs == 16
+    assert d.node_config_details.placement_configs[0].availability_domain == "AD-1"
+    assert d.initial_node_labels[0].key == "pool"
+
+
+def test_create_flannel_node_pool_details(gw):
+    gw.create("node_pool", "np", dict(POOL_ATTRS, cni_type="FLANNEL_OVERLAY"), {})
+    d = gw.ce_ops.create_node_pool_and_wait_for_state.call_args.args[0]
+    assert isinstance(
+        d.node_config_details.node_pool_pod_network_option_details, ce.FlannelOverlayNodePoolPodNetworkOptionDetails
+    )
+
+
+def test_failed_work_request_raises(gw):
+    gw.ce_ops.create_cluster_and_wait_for_state.return_value = SimpleNamespace(
+        data=SimpleNamespace(id="wr9", status="FAILED", resources=[])
+    )
+    with pytest.raises(G.OkeFoundationError, match="FAILED"):
+        gw.create("cluster", "c1", dict(CLUSTER_ATTRS, cni_type="FLANNEL_OVERLAY", pods_cidr="10.244.0.0/16"), {})
+
+
+def test_subnet_details(gw):
+    gw.vn_ops.create_subnet_and_wait_for_state.return_value = SimpleNamespace(data=SimpleNamespace(id="sn"))
+    attrs = {
+        "compartment_id": "c", "vcn_id": "v", "cidr_block": "10.0.0.0/28", "dns_label": "okeapi",
+        "public": False, "route_table_id": "rt", "security_list_ids": ["sl"],
+    }
+    gw.create("subnet", "s", attrs, {})
+    d = gw.vn_ops.create_subnet_and_wait_for_state.call_args.args[0]
+    assert d.prohibit_public_ip_on_vnic is True and d.security_list_ids == ["sl"]
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        ("INGRESS", "6", "NETWORK_SECURITY_GROUP", "ocid1.nsg.x", 6443, 6443, None, None),
+        ("EGRESS", "6", "SERVICE_CIDR_BLOCK", "all-gru-services-in-oracle-services-network", 443, 443, None, None),
+        ("INGRESS", "1", "CIDR_BLOCK", "0.0.0.0/0", None, None, 3, 4),
+        ("EGRESS", "all", "CIDR_BLOCK", "0.0.0.0/0", None, None, None, None),
+    ],
+)
+def test_rule_roundtrip(key):
+    d = G.rule_to_sdk(key, "desc")
+    assert isinstance(d, core.AddSecurityRuleDetails)
+    as_returned = core.SecurityRule(
+        direction=d.direction, protocol=d.protocol, source=d.source, source_type=d.source_type,
+        destination=d.destination, destination_type=d.destination_type,
+        tcp_options=d.tcp_options, udp_options=d.udp_options, icmp_options=d.icmp_options,
+    )
+    assert G.rule_key_from_sdk(as_returned) == key
+
+
+def test_add_rules_batches_of_25(gw):
+    key = ("EGRESS", "all", "CIDR_BLOCK", "0.0.0.0/0", None, None, None, None)
+    gw.add_nsg_rules("nsg", [(key, "d")] * 30)
+    assert gw.vn.add_network_security_group_security_rules.call_count == 2

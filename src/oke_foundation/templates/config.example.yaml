@@ -1,0 +1,69 @@
+# =============================================================================
+# oke-foundation: configuração de exemplo
+#
+#   oke-foundation validate -c oke-foundation.yaml
+#   oke-foundation plan     -c oke-foundation.yaml
+#   oke-foundation apply    -c oke-foundation.yaml
+#
+# Todo recurso criado recebe as tags okef-deployment=<deployment> e
+# okef-key=<endereço>. É assim que a ferramenta reencontra o que criou:
+# reexecutar não duplica nada, e o 'destroy' remove somente o que tem a tag.
+# =============================================================================
+
+# Nome único da implantação (prefixo dos recursos e valor da tag). Não altere depois de criar.
+deployment: dev-oke
+region: sa-saopaulo-1
+# Compartment de destino. Não use o compartment raiz (tenancy).
+compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
+
+# CNI do cluster: FLANNEL_OVERLAY ou OCI_VCN_IP_NATIVE.
+# Também define a rede: OCI_VCN_IP_NATIVE cria a subnet e o NSG de pods.
+# Não é possível trocar o CNI de um cluster existente.
+cni: OCI_VCN_IP_NATIVE
+
+network:
+  # create   = cria VCN, gateways, route tables, NSGs e subnets
+  # extend   = usa uma VCN existente (vcn_ocid) e cria subnets, route tables e NSGs
+  # existing = usa subnets prontas (existing_subnets) e cria apenas os NSGs
+  mode: create
+  vcn_cidrs: ["10.0.0.0/16"]
+  # vcn_ocid: ocid1.vcn.oc1.sa-saopaulo-1.xxxx           # mode: extend
+  # create_missing_gateways: false                      # mode: extend
+  # existing_subnets:                                   # mode: existing
+  #   api: ocid1.subnet.oc1.sa-saopaulo-1.xxxx
+  #   workers: ocid1.subnet.oc1.sa-saopaulo-1.xxxx
+  #   lb: ocid1.subnet.oc1.sa-saopaulo-1.xxxx
+  #   pods: ocid1.subnet.oc1.sa-saopaulo-1.xxxx         # somente OCI_VCN_IP_NATIVE
+  subnets:
+    api:     { cidr: 10.0.0.0/28 }                 # endpoint da API Kubernetes
+    lb:      { cidr: 10.0.1.0/24, public: true }   # load balancers
+    workers: { cidr: 10.0.16.0/20 }                # nodes
+    pods:    { cidr: 10.0.64.0/18 }                # somente OCI_VCN_IP_NATIVE
+
+access:
+  api_allowed_cidrs: []            # CIDRs externos à VCN com acesso à API (ex.: VPN, bastion)
+  lb_allowed_cidrs: ["0.0.0.0/0"]
+  lb_allowed_ports: [80, 443]
+  worker_ssh_allowed_cidrs: []     # vazio = nenhuma regra de SSH
+  workers_internet_egress: true    # saída para a internet via NAT (registries públicos)
+
+cluster:
+  enabled: true                    # false = apenas a fundação de rede
+  kubernetes_version: latest       # ou vX.Y.Z
+  type: BASIC_CLUSTER              # ENHANCED_CLUSTER é cobrado por cluster
+  public_api_endpoint: false
+  services_cidr: 10.96.0.0/16
+  pods_cidr: 10.244.0.0/16         # somente FLANNEL_OVERLAY
+
+node_pools:
+  general:
+    shape: VM.Standard.E5.Flex
+    ocpus: 2
+    memory_gbs: 16
+    size: 3
+    availability_domains: []       # vazio = todos os ADs da região; aceita 1, 2, 3
+    max_pods_per_node: 31          # somente OCI_VCN_IP_NATIVE
+    labels: { pool: general }
+
+freeform_tags:
+  project: oke-foundation

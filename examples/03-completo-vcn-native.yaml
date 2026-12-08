@@ -1,0 +1,41 @@
+# Cenário 3: provisionamento completo (rede nova + cluster OCI VCN-Native).
+deployment: prd-oke
+region: sa-saopaulo-1
+compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
+cni: OCI_VCN_IP_NATIVE
+
+network:
+  mode: create
+  vcn_cidrs: ["10.0.0.0/16"]
+  subnets:
+    api:     { cidr: 10.0.0.0/28, public: true }   # endpoint público (restrito por api_allowed_cidrs)
+    lb:      { cidr: 10.0.1.0/24, public: true }
+    workers: { cidr: 10.0.16.0/20 }
+    pods:    { cidr: 10.0.64.0/18 }
+
+access:
+  api_allowed_cidrs: ["203.0.113.10/32"]
+  workers_internet_egress: true
+
+cluster:
+  enabled: true
+  name: prd-oke
+  kubernetes_version: latest
+  type: ENHANCED_CLUSTER
+  public_api_endpoint: true
+
+node_pools:
+  general:
+    shape: VM.Standard.E5.Flex
+    ocpus: 4
+    memory_gbs: 32
+    size: 3
+    max_pods_per_node: 31
+    labels: { pool: general }
+  arm:
+    shape: VM.Standard.A1.Flex
+    ocpus: 4
+    memory_gbs: 24
+    size: 2
+    availability_domains: [1]
+    max_pods_per_node: 60

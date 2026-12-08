@@ -1,0 +1,18 @@
+# Cenário 4: complementar uma VCN existente (comportamento do script original),
+# criando subnets, route tables e NSGs. Gateways existentes são reutilizados.
+deployment: hml-oke
+region: sa-saopaulo-1
+compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
+cni: FLANNEL_OVERLAY
+
+network:
+  mode: extend
+  vcn_ocid: ocid1.vcn.oc1.sa-saopaulo-1.aaaaaaaaexemplo
+  create_missing_gateways: false
+  subnets:
+    api:     { cidr: 10.0.23.128/28 }
+    lb:      { cidr: 10.0.23.0/25, public: true }
+    workers: { cidr: 10.0.22.0/24 }
+
+cluster:
+  enabled: false

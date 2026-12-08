@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "oke-foundation"
+version = "0.1.0"
+description = "Fundação de rede e cluster OKE (Flannel ou OCI VCN-Native) na Oracle Cloud"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["oci>=2.130", "PyYAML>=6.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+oke-foundation = "oke_foundation.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+oke_foundation = ["templates/*.yaml"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

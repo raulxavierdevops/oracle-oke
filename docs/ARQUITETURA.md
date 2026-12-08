@@ -1,315 +1,187 @@
-# Oracle OKE Foundation: arquitetura e experiência de execução
+# Oracle OKE Foundation: arquitetura
 
-> **Status:** proposta (Fase 0). Este documento define o desenho antes da escrita de código.
-> As seções marcadas com **[DECISÃO]** aguardam confirmação.
+> **Status:** Fases 1 e 2 implementadas: rede nos três modos e cluster com node pools, em Flannel e VCN-Native.
+> Os testes rodam contra uma OCI simulada em memória. Ainda **não houve execução contra uma tenancy real** (seção 11).
 
 ## 1. Objetivo e escopo
 
-Ferramenta reutilizável para qualquer tenancy, compartment ou região OCI que:
+CLI em Python, sobre o OCI SDK, para qualquer tenancy, compartment ou região, que:
 
-1. **Prepara a fundação de rede do OKE.** Pode criar uma rede nova, complementar uma VCN existente ou apenas validar e reutilizar subnets prontas.
-2. **Cria um cluster OKE (opcional)** com escolha explícita do CNI, `FLANNEL_OVERLAY` ou `OCI_VCN_IP_NATIVE`, além de node pools gerenciados e, quando suportado, virtual node pools.
+1. **Prepara a fundação de rede do OKE.** Pode criar uma rede nova, complementar uma VCN existente ou reutilizar subnets prontas.
+2. **Cria um cluster OKE (opcional)** com CNI `FLANNEL_OVERLAY` ou `OCI_VCN_IP_NATIVE` e node pools gerenciados.
 
-Fora do escopo inicial: add-ons de cluster, GitOps, observabilidade, IAM de workloads e bastion. Esses itens entram no roadmap (seção 12).
+Fora do escopo atual: virtual node pools, upgrade de versão do Kubernetes, add-ons, bastion e policies IAM.
 
-Inspiração: [wuilber002/oci-oke-net-to-custom-cluster](https://github.com/wuilber002/oci-oke-net-to-custom-cluster), um script Python que cria subnets, route tables e security lists em uma VCN existente.
+Inspiração: [wuilber002/oci-oke-net-to-custom-cluster](https://github.com/wuilber002/oci-oke-net-to-custom-cluster). O código é novo, escrito a partir da documentação Oracle, sem reaproveitar trechos do original (seção 12).
 
-## 2. [DECISÃO] Motor de provisionamento
+## 2. Decisão de motor: Python + OCI SDK
 
-| Critério | Python + OCI SDK (base atual) | **Terraform/OpenTofu + provider OCI (recomendado)** | Encapsular `oracle-terraform-modules/terraform-oci-oke` |
-| --- | --- | --- | --- |
-| Estado / reconciliação | Precisa ser implementado | Nativo (state + refresh) | Nativo |
-| `plan` / detecção de diferenças | Precisa ser implementado | Nativo | Nativo |
-| Reexecução idempotente | Precisa ser implementada | Nativa | Nativa |
-| Remoção com ordem de dependências | Manual (lista de OCIDs) | `destroy` segue o grafo | Nativa |
-| Execução sem instalar nada (OCI Resource Manager) | Não | Sim (stack + `schema.yaml`) | Sim |
-| Controle sobre topologia e regras | Total | Total | Limitado a muitas variáveis de terceiros |
-| Esforço inicial | Alto (reescrever reconciliação) | Médio | Baixo, porém com mais acoplamento |
-| Licença | GPL-3.0, se o código for derivado | Livre (código novo) | UPL-1.0 |
+Escolhido para priorizar uma CLI própria, sem dependência de Terraform. As garantias que o Terraform daria (estado, `plan`, idempotência, remoção ordenada) são implementadas pela própria ferramenta (seção 6).
 
-**Recomendação: Terraform (compatível com OpenTofu), com módulos próprios.**
-Quatro das sete lacunas identificadas no script original (estado, `plan`, idempotência e rollback seguro) passam a ser resolvidas pelo próprio motor, sem código adicional. O OCI Resource Manager permite executar a mesma stack pelo Console, o que é relevante em clientes sem estação de trabalho preparada.
+## 3. Cenários
 
-Por que não apenas encapsular o módulo oficial `terraform-oci-oke`: ele é amplo (bastion, operator, IAM, add-ons) e opinativo na topologia. O objetivo aqui é uma fundação enxuta e auditável. Ele continua sendo a referência para conferir regras e defaults.
+Dois eixos independentes: **`network.mode`** × **`cluster.enabled`**.
 
-## 3. Cenários suportados
-
-Dois eixos independentes: **modo de rede** × **criar cluster?**
-
-| `network.mode` | O que faz | Recursos gerenciados (removidos no `destroy`) |
+| `network.mode` | O que faz | Removido no `destroy` |
 | --- | --- | --- |
-| `create` | Cria VCN, IGW, NAT, SGW, route tables, NSGs e subnets | Todos |
-| `extend` | Usa uma VCN existente e descobre seus gateways. Cria subnets, route tables e NSGs (equivale ao script original) | Apenas subnets, RTs e NSGs criados |
-| `existing` | Recebe os OCIDs das subnets prontas, valida e, opcionalmente, cria NSGs | Apenas NSGs criados (se houver) |
+| `create` | Cria VCN, IGW, NAT, SGW, route tables, security list vazia, NSGs e subnets | Tudo |
+| `extend` | Usa uma VCN existente e reutiliza seus gateways. Cria subnets, route tables e NSGs (equivale ao script original). Com `create_missing_gateways: true`, cria os gateways ausentes | Só o que criou |
+| `existing` | Usa subnets prontas e cria apenas os NSGs (desligável com `create_nsgs: false`) | Só os NSGs |
 
-| Cenário | `network.mode` | `cluster.enabled` | Exemplo |
-| --- | --- | --- | --- |
-| Somente fundação de rede | `create` ou `extend` | `false` | `examples/01-rede-nova-somente.tfvars` |
-| Cluster em infraestrutura existente | `existing` | `true` | `examples/02-rede-existente-flannel.tfvars` |
-| Provisionamento completo | `create` | `true` | `examples/03-completo-vcn-native.tfvars` |
+| Cenário | Exemplo |
+| --- | --- |
+| Somente rede | [`examples/01-rede-nova-somente.yaml`](../examples/01-rede-nova-somente.yaml) |
+| Cluster Flannel em subnets existentes | [`examples/02-rede-existente-flannel.yaml`](../examples/02-rede-existente-flannel.yaml) |
+| Completo, VCN-Native | [`examples/03-completo-vcn-native.yaml`](../examples/03-completo-vcn-native.yaml) |
+| Complementar VCN existente | [`examples/04-vcn-existente-extend.yaml`](../examples/04-vcn-existente-extend.yaml) |
 
-Princípio: **recursos descobertos via `data source` nunca entram no state.** Por isso o `destroy` remove somente o que a ferramenta criou, o que resolve a limitação do rollback por lista de OCIDs.
-
-Separação de camadas: quem quiser isolar o ciclo de vida da rede e do cluster roda a stack duas vezes, com states separados. Primeiro `mode=create, cluster=false`, depois `mode=existing, cluster=true`, consumindo os outputs da primeira execução. Esse padrão é recomendado em produção, porque um `destroy` do cluster não alcança a rede.
+Para isolar o ciclo de vida da rede e do cluster em produção, use duas implantações (dois valores de `deployment`): uma só de rede (`cluster.enabled: false`) e outra com `mode: existing` apontando para as subnets da primeira. Assim, o `destroy` do cluster não alcança a rede.
 
 ## 4. Experiência de execução
 
-### 4.1 CLI (Terraform/OpenTofu local, Cloud Shell ou pipeline)
-
 ```bash
-cd stacks/oke-foundation
-terraform init                      # backend OCI Object Storage (opcional)
-terraform plan  -var-file=examples/03-completo-vcn-native.tfvars -out=tfplan
-terraform apply tfplan
-terraform output -json > oke-foundation.outputs.json
+pip install .                                  # ou: pip install -e '.[dev]'
+oke-foundation init -o oke-foundation.yaml     # gera configuração de exemplo comentada
+oke-foundation validate -c oke-foundation.yaml # estática + contra a OCI (--offline: só estática)
+oke-foundation plan     -c oke-foundation.yaml # o que será criado/alterado/removido
+oke-foundation apply    -c oke-foundation.yaml # mostra o plano e pede 'sim'
+oke-foundation output   -c oke-foundation.yaml # OCIDs + comando de kubeconfig
+oke-foundation destroy  -c oke-foundation.yaml # pede o nome da implantação
 ```
 
-O fluxo é deliberadamente o padrão do Terraform: **validar → planejar → revisar → aplicar**. Nenhuma alteração acontece sem `plan` revisável. O aviso de isenção de responsabilidade do script original passa para o README e para o `schema.yaml`, deixando de ser um prompt interativo, que bloqueia pipelines.
+- **Autenticação** (`--auth`): `auto` (Cloud Shell quando detectado, senão API key), `api_key`, `security_token`, `instance_principal`, `resource_principal` ou `cloud_shell`. Também há `--profile` e `--oci-config`.
+- **Automação:** `apply --auto-approve`, `plan --json` e `plan --detailed-exitcode` (código 4 quando há mudanças). Não há prompt interativo obrigatório, ao contrário do aviso de isenção do script original.
+- **Códigos de saída:** 0 sucesso, 1 erro de execução/OCI, 2 configuração inválida, 3 cancelado, 4 plano com mudanças.
 
-Autenticação: os mecanismos do provider OCI, sem código próprio. São eles `api_key` (`~/.oci/config`), `instance_principal`, `resource_principal` e `security_token`. No Cloud Shell, `auth = "InstancePrincipal"` substitui a leitura manual do delegation token feita no script original.
-
-### 4.2 OCI Resource Manager
-
-- Release empacotada em `.zip` com `schema.yaml`, contendo formulário com seções condicionais: o modo de rede exibe os campos correspondentes, e o CNI exibe a subnet de pods.
-- Botão *Deploy to Oracle Cloud* no README.
-
-### 4.3 Saídas
-
-- OCIDs de VCN, subnets, NSGs, cluster e node pools.
-- Comando pronto `oci ce cluster create-kubeconfig ...`.
-- Resumo da capacidade de IPs por subnet (relevante para VCN-Native).
-
-## 5. Estrutura do repositório
+## 5. Estrutura do código
 
 ```
-oracle-oke/
-├── README.md
-├── docs/
-│   └── ARQUITETURA.md
-├── modules/
-│   ├── network/              # create | extend | existing; subnets, RTs, NSGs
-│   ├── cluster/              # oci_containerengine_cluster (CNI, endpoint, tipo)
-│   ├── node-pool/            # managed node pools (for_each)
-│   └── virtual-node-pool/    # somente OCI_VCN_IP_NATIVE + ENHANCED
-├── stacks/
-│   └── oke-foundation/       # root module: composição + feature flags
-│       ├── versions.tf  providers.tf  variables.tf  main.tf  outputs.tf
-│       ├── schema.yaml       # UI do OCI Resource Manager
-│       └── examples/*.tfvars
-├── tests/                    # terraform test (.tftest.hcl) com mock_provider
-└── .github/workflows/        # fmt, validate, tflint, test, trivy/checkov
+src/oke_foundation/
+├── cli.py           # comandos, confirmação, registro local
+├── config.py        # YAML estrito (rejeita chaves desconhecidas) + validação estática
+├── netcalc.py       # sobreposição, contenção e capacidade de CIDRs
+├── rules.py         # matriz de regras de NSG por CNI (funções puras)
+├── discovery.py     # leitura da OCI + validações que dependem dela
+├── desired.py       # configuração + descoberta -> lista de recursos desejados
+├── planner.py       # diff desejado x existente -> plano ordenado
+├── executor.py      # apply / destroy
+├── gateway.py       # interface de acesso à nuvem
+├── oci_gateway.py   # implementação com OCI SDK (waiters, work requests, paginação, retry)
+├── auth.py          # métodos de autenticação
+└── render.py        # saída em texto
+tests/               # pytest; fake_gateway.py simula a OCI em memória
 ```
 
-## 6. Contrato de configuração
+O fluxo é sempre **carregar → validar (estático) → descobrir → validar (online) → montar desejado → planejar → executar**. Todas as chamadas à OCI passam por `CloudGateway`, o que permite testar o fluxo inteiro sem credenciais.
 
-Visão resumida das variáveis do root module. Os nomes são finais. Os defaults ainda podem ser ajustados.
+## 6. Estado, idempotência e remoção
 
-```hcl
-# ---- Contexto ---------------------------------------------------------------
-region                 = "sa-saopaulo-1"
-compartment_ocid       = "ocid1.compartment.oc1..xxxx"   # destino dos recursos
-network_compartment_ocid = null                           # default: compartment_ocid
-name_prefix            = "prd-oke"
-freeform_tags          = { "managed-by" = "oracle-oke" }
+**A fonte da verdade são as tags na própria OCI, não um arquivo local.** Todo recurso criado recebe:
 
-# ---- Rede -------------------------------------------------------------------
-network = {
-  mode = "create"              # create | extend | existing
+| Tag (freeform) | Valor |
+| --- | --- |
+| `okef-deployment` | nome da implantação (`deployment`) |
+| `okef-key` | endereço lógico, ex.: `subnet.workers`, `nsg.api`, `node_pool.general` |
 
-  # create
-  vcn_cidrs = ["10.0.0.0/16"]
-  # extend
-  vcn_ocid  = null
-  # existing
-  subnet_ocids = { api = null, workers = null, pods = null, lb = null }
+Consequências:
 
-  # create | extend: subnets a criar (CIDRs dentro da VCN, sem sobreposição)
-  subnets = {
-    api     = { cidr = "10.0.0.0/28",   public = false }
-    lb      = { cidr = "10.0.1.0/24",   public = true  }
-    workers = { cidr = "10.0.16.0/20",  public = false }
-    pods    = { cidr = "10.0.64.0/18",  public = false }  # ignorada se FLANNEL
-  }
-}
+- **Reexecução:** a descoberta encontra os recursos pelas tags e o plano mostra `=` (sem alteração). Nada é duplicado.
+- **Retomada após falha:** cada recurso é marcado ao ser criado. Se a execução parar no meio, o próximo `apply` reaproveita o que já existe e continua.
+- **Correção de drift:** regras de NSG e rotas alteradas manualmente são detectadas e restauradas. O `size` dos node pools é reconciliado.
+- **Remoção de órfãos:** um recurso gerenciado que deixa de ser necessário é removido no `apply`. Exemplos: o NAT quando `workers_internet_egress: false`, ou um node pool retirado da configuração.
+- **Mudanças bloqueadas:** CIDR de subnet e **CNI do cluster** (imutável no OKE). O plano falha com uma explicação, em vez de recriar o recurso.
+- **`destroy`:** remove apenas recursos com a tag da implantação, na ordem inversa de dependência (node pools → cluster → subnets → NSGs → route tables → gateways → VCN). Antes, esvazia as regras dos NSGs, porque um NSG referenciado por outro não pode ser removido. Recursos descobertos (VCN, gateways e subnets pré-existentes) nunca entram na lista.
+- **Registro local:** `.oke-foundation/<deployment>.json` guarda os OCIDs após o `apply`, apenas para consulta.
 
-# ---- Acesso (restritivo por padrão) ------------------------------------------
-access = {
-  api_allowed_cidrs          = []      # vazio = API acessível só de dentro da VCN
-  lb_allowed_cidrs           = ["0.0.0.0/0"]
-  lb_allowed_ports           = [80, 443]
-  worker_ssh_allowed_cidrs   = []      # vazio = sem regra de SSH
-  workers_internet_egress    = true    # via NAT; false = apenas OSN/OCIR
-}
+> Não altere `deployment` depois de criar: a ferramenta deixaria de reconhecer os recursos.
+> Não remova as tags `okef-*` manualmente.
 
-# ---- Cluster (opcional) -----------------------------------------------------
-cluster = {
-  enabled            = true
-  name               = "prd-oke"
-  kubernetes_version = "v1.34.1"        # validado contra cluster_option
-  type               = "BASIC_CLUSTER"  # ENHANCED_CLUSTER exigido p/ virtual nodes
-  cni_type           = "OCI_VCN_IP_NATIVE" # ou FLANNEL_OVERLAY (imutável após criar)
-  public_api_endpoint = false
-  pods_cidr          = "10.244.0.0/16"  # só FLANNEL_OVERLAY
-  services_cidr      = "10.96.0.0/16"
-  kms_key_ocid       = null             # criptografia de secrets (opcional)
-}
+## 7. Topologia de rede
 
-node_pools = {
-  general = {
-    shape             = "VM.Standard.E5.Flex"
-    ocpus             = 2
-    memory_gbs        = 16
-    size              = 3
-    availability_domains = []           # vazio = todos os ADs da região
-    max_pods_per_node = 31              # só VCN-Native
-    boot_volume_gbs   = 100
-    image_ocid        = null            # null = imagem OKE mais recente compatível
-    labels            = {}
-  }
-}
+### 7.1 Subnets (todas regionais)
 
-virtual_node_pools = {}                  # exige OCI_VCN_IP_NATIVE + ENHANCED_CLUSTER
-```
+| Papel | Flannel | VCN-Native | Default | Padrão |
+| --- | --- | --- | --- | --- |
+| `api` | sim | sim | privada | /28 |
+| `workers` | sim | sim | privada | /20 |
+| `pods` | não | sim | privada | /18 |
+| `lb` | sim | sim | pública | /24 |
 
-## 7. Topologia de rede por CNI
-
-### 7.1 Subnets
-
-| Subnet | Flannel | VCN-Native | Pública? | Tamanho sugerido | Observação |
-| --- | --- | --- | --- | --- | --- |
-| `api` | Obrigatória | Obrigatória | Configurável (default privada) | /28 | Endpoint da API Kubernetes |
-| `workers` | Obrigatória | Obrigatória | Privada | /20 | Um IP por node (+ VNICs secundárias no Native) |
-| `pods` | **Não usada** | **Obrigatória** | Privada | /18 ou maior | Ver capacidade em 7.3 |
-| `lb` | Obrigatória | Obrigatória | Configurável (default pública) | /24 | LBs e NLBs criados pelo `Service type=LoadBalancer` |
-
-Todas são **regionais** (sem AD fixo). `dns_label` é derivado do nome, com override opcional.
+Se `network.subnets` for omitido e a VCN for /16, esse layout é aplicado automaticamente. O DNS label padrão é `oke<papel>`, e o modo `extend` verifica conflito com as subnets existentes.
 
 ### 7.2 Route tables
 
-| Route table | Destino | Alvo | Usada por |
-| --- | --- | --- | --- |
-| `rt-public` | `0.0.0.0/0` | Internet Gateway | `lb` pública, `api` pública |
-| `rt-private` | `0.0.0.0/0` | NAT Gateway (omitido se `workers_internet_egress=false`) | `workers`, `pods`, `api` privada |
-| `rt-private` | `All <region> Services in Oracle Services Network` | Service Gateway | idem |
-
-Correção em relação ao original: a rota pública apontava o SGW para *Object Storage* apenas. Subnets públicas não precisam de rota para o SGW (o tráfego sai pelo IGW). Subnets privadas usam *All Services*, necessário para OCIR, Object Storage e o control plane.
-
-### 7.3 Planejamento de IPs
-
-- **Flannel:** `pods_cidr` e `services_cidr` não podem sobrepor nenhum CIDR da VCN, nem redes alcançáveis via DRG ou peering. O tamanho da subnet `workers` limita apenas a quantidade de nodes.
-- **VCN-Native:** cada node pré-aloca até `max_pods_per_node` IPs na subnet `pods`, distribuídos em VNICs secundárias (até 31 IPs por VNIC, e o número de VNICs depende do shape). Regra de validação:
-  `IPs utilizáveis(pods) ≥ Σ(size × max_pods_per_node) × 1,2` (folga para rolling update e scaling).
-  Exemplo: /18 = 16 379 IPs utilizáveis → ~440 nodes a 31 pods/node com folga.
-
-## 8. Modelo de segurança
-
-**NSGs são o mecanismo primário.** As security lists das subnets criadas ficam vazias (sem a default list da VCN). Isso torna as regras portáveis entre subnets e permite que o OKE gerencie as regras dos load balancers (`oci.oraclecloud.com/security-rule-management-mode: NSG`).
-
-Defaults seguros, em relação ao original:
-
-| Item | Original | Novo default |
+| Route table | Destino | Alvo |
 | --- | --- | --- |
-| SSH nos workers | `0.0.0.0/0:22` | **Sem regra**. Habilitado só com `worker_ssh_allowed_cidrs` |
-| API 6443 | `0.0.0.0/0` | **Apenas VCN**. CIDRs externos explícitos via `api_allowed_cidrs` |
-| `0.0.0.0/0` na API | Implícito | Bloqueado por validação, salvo `allow_public_api_from_anywhere = true` |
-| Saída dos workers para a internet | Sempre | Configurável (`workers_internet_egress`) |
+| `rt-public` | `0.0.0.0/0` | Internet Gateway |
+| `rt-private` | `0.0.0.0/0` | NAT Gateway (omitida se `workers_internet_egress: false`) |
+| `rt-private` | `All <região> Services in Oracle Services Network` | Service Gateway |
 
-### 8.1 Regras por NSG
+As subnets criadas recebem uma **security list vazia** (`sl-empty`) para não herdar a lista padrão da VCN, que libera SSH de `0.0.0.0/0`. Todo o controle de tráfego fica nos NSGs.
 
-Fonte: [Network Resource Configuration for Cluster Creation](https://docs.oracle.com/en-us/iaas/Content/ContEng/Concepts/contengnetworkconfig.htm). As regras devem ser conferidas novamente na implementação (Fase 1).
+### 7.3 Planejamento de IPs (validado antes de criar)
 
-**`nsg-api`**
+- Subnets contidas nos CIDRs da VCN e sem sobreposição entre si, nem com subnets existentes (modo `extend`).
+- `services_cidr` (e `pods_cidr`, no Flannel) sem sobreposição com a VCN.
+- `workers`: IPs utilizáveis (total − 3 reservados pela OCI) ≥ soma dos `size`.
+- `pods` (VCN-Native): IPs utilizáveis ≥ Σ(`size` × `max_pods_per_node`). Com folga menor que 20%, a ferramenta emite um aviso.
 
-| Dir. | Origem/Destino | Protocolo/Porta | CNI |
-| --- | --- | --- | --- |
-| In | `nsg-workers` | TCP 6443, TCP 12250, ICMP 3/4 | ambos |
-| In | `nsg-pods` | TCP 6443, TCP 12250 | Native |
-| In | `api_allowed_cidrs` | TCP 6443 | ambos |
-| Out | OSN (All Services) | TCP 443 | ambos |
-| Out | `nsg-workers` | TCP all, ICMP 3/4 | ambos |
-| Out | `nsg-pods` | all | Native |
+## 8. Segurança (NSGs)
 
-**`nsg-workers`**
+Regras definidas em [`rules.py`](../src/oke_foundation/rules.py), entre NSGs e não entre CIDRs, conforme [Network Resource Configuration for Cluster Creation](https://docs.oracle.com/en-us/iaas/Content/ContEng/Concepts/contengnetworkconfig.htm). Para listar todas as regras: `oke-foundation plan -v`.
 
-| Dir. | Origem/Destino | Protocolo/Porta | CNI |
-| --- | --- | --- | --- |
-| In | `nsg-workers` | all (inclui VXLAN UDP 8472 do Flannel) | ambos |
-| In | `nsg-api` | TCP all | ambos |
-| In | `nsg-pods` | all | Native |
-| In | `nsg-lb` | TCP 30000-32767, TCP 10256 (health check) | ambos |
-| In | `0.0.0.0/0` | ICMP 3/4 (Path MTU) | ambos |
-| In | `worker_ssh_allowed_cidrs` | TCP 22 | opcional |
-| Out | `nsg-workers` | all | ambos |
-| Out | `nsg-pods` | all | Native |
-| Out | `nsg-api` | TCP 6443, TCP 12250 | ambos |
-| Out | OSN (All Services) | TCP all | ambos |
-| Out | `0.0.0.0/0` | all (se `workers_internet_egress`) | ambos |
-
-**`nsg-pods`** (somente VCN-Native)
-
-| Dir. | Origem/Destino | Protocolo/Porta |
+| NSG | Entrada | Saída |
 | --- | --- | --- |
-| In | `nsg-workers`, `nsg-pods`, `nsg-api` | all |
-| Out | `nsg-pods`, `nsg-workers` | all |
-| Out | `nsg-api` | TCP 6443, TCP 12250 |
-| Out | OSN (All Services) | TCP all |
-| Out | `0.0.0.0/0` | all (se `workers_internet_egress`) |
+| `api` | workers: TCP 6443, 12250, ICMP 3/4 · pods (Native): TCP 6443, 12250 · `api_allowed_cidrs`: TCP 6443 | OSN: TCP 443 · workers: TCP, ICMP 3/4 · pods (Native): all |
+| `workers` | workers: all · api: TCP · lb: TCP 30000-32767, 10256 · `0.0.0.0/0`: ICMP 3/4 · pods (Native): all · `worker_ssh_allowed_cidrs`: TCP 22 | workers: all · api: TCP 6443, 12250, ICMP 3/4 · OSN: TCP · pods (Native): all · internet (opcional) |
+| `pods` (Native) | workers, pods, api: all | pods, workers: all · api: TCP 6443, 12250, ICMP 3/4 · OSN: TCP · internet (opcional) |
+| `lb` | `lb_allowed_cidrs` × `lb_allowed_ports` | workers: TCP 30000-32767, 10256 |
 
-**`nsg-lb`**
+Os NSGs são associados ao endpoint da API (`api`), aos nodes (`workers`) e aos pods (`pods`). O NSG `lb` é aplicado por Service com a anotação `oci.oraclecloud.com/oci-network-security-groups` (o comando `output` mostra o valor).
 
-| Dir. | Origem/Destino | Protocolo/Porta |
+Defaults restritivos, em relação ao script original:
+
+| Item | Original | Agora |
 | --- | --- | --- |
-| In | `lb_allowed_cidrs` | `lb_allowed_ports` |
-| Out | `nsg-workers` | TCP 30000-32767, TCP 10256 |
+| SSH nos workers | `0.0.0.0/0:22` | Sem regra. `0.0.0.0/0` é recusado |
+| API 6443 | `0.0.0.0/0` | Só a VCN. `0.0.0.0/0` exige `allow_public_api_from_anywhere: true` |
+| Security list padrão da VCN | Herdada | Substituída por lista vazia |
 
 ## 9. Validações
 
-Em três níveis, todos antes de qualquer criação.
+| Nível | Exemplos |
+| --- | --- |
+| Estática (`validate --offline`) | chaves desconhecidas no YAML, formato de OCIDs e CIDRs, compartment raiz, subnets obrigatórias por CNI, sobreposições, capacidade, shapes Flex sem OCPU/memória, endpoint público em subnet privada |
+| Online (`validate`, `plan`, `apply`) | VCN e gateways existentes, SGW com *All Services*, sobreposição e DNS label com subnets existentes, subnets de VCNs diferentes, subnets específicas de AD, versão do Kubernetes disponível, imagem compatível com versão e arquitetura do shape (x86, ARM, GPU), ADs, recursos gerenciados duplicados, troca de CNI |
 
-1. **Estáticas** (`variable { validation }`, falham no `plan` sem chamar a API):
-   - Formato de CIDRs e OCIDs; enums (`mode`, `cni_type`, `type`).
-   - `cni_type = OCI_VCN_IP_NATIVE` ⇒ subnet `pods` definida; `FLANNEL_OVERLAY` ⇒ `pods` ignorada (aviso).
-   - `virtual_node_pools` não vazio ⇒ `OCI_VCN_IP_NATIVE` **e** `ENHANCED_CLUSTER`.
-   - Subnets contidas na VCN e sem sobreposição entre si. Sobreposição de `pods_cidr`/`services_cidr` com a VCN, no Flannel. O Terraform não tem função nativa de sobreposição de CIDR, então a checagem é feita por aritmética de endereços (`cidrhost` + conversão para inteiro) num `locals` reutilizável.
-   - `compartment_ocid` não pode ser o OCID do tenancy (regra herdada do original).
-2. **Contra a OCI** (`data` sources + `precondition`):
-   - `kubernetes_version` ∈ `oci_containerengine_cluster_option`.
-   - Shape disponível nos ADs escolhidos (`oci_core_shapes`); imagem compatível (`oci_containerengine_node_pool_option`).
-   - `extend`: VCN existe e possui NAT e SGW (o IGW só é exigido se houver subnet pública).
-   - `existing`: subnets pertencem à mesma VCN, são regionais e têm a visibilidade esperada.
-   - Capacidade da subnet `pods` (seção 7.3).
-3. **Pós-apply** (`check` blocks): cluster `ACTIVE`, node pools com `size` nodes `ACTIVE`.
+## 10. Testes
 
-Permissões IAM não são verificáveis de forma confiável antes do `apply`. O README listará as policies mínimas por cenário, incluindo o caso de rede e cluster em compartments diferentes.
+```bash
+pip install -e '.[dev]'
+pytest
+```
 
-## 10. Estado, idempotência e remoção
+- `test_config.py` / `test_rules.py`: validação estática, matriz de regras e seleção de imagem.
+- `test_lifecycle.py`: fluxos completos pela CLI contra a OCI simulada, incluindo criação nos três modos, idempotência, retomada após falha, correção de drift, resize, troca de CNI bloqueada, remoção de órfãos e `destroy` sem tocar recursos pré-existentes. A simulação recusa operações fora de ordem, como OCI: remover VCN com dependentes ou NSG referenciado por outro.
+- `test_oci_gateway.py`: montagem dos modelos do SDK (cluster e node pool por CNI, subnets, ida e volta das regras de NSG, lotes de 25 regras), com os clientes OCI substituídos por mocks.
 
-- Backend recomendado: OCI Object Storage (backend `oci` nativo do Terraform ≥ 1.12 ou S3-compatível no OpenTofu). No Resource Manager o state é gerenciado pelo serviço.
-- Reexecução: `plan` sem alterações em ambiente estável é critério de aceite em CI.
-- Mudança de `cni_type` em cluster existente força *replace* do cluster. Isso é bloqueado com `lifecycle { precondition }` comparando com o valor em state, e a mensagem explica que o CNI é imutável e que é preciso criar um novo cluster.
-- Remoção: `terraform destroy` respeita dependências (node pools → cluster → NSGs/subnets → RTs → gateways → VCN). Falha parcial é retomável executando de novo. Recursos descobertos (modos `extend` e `existing`) nunca são removidos.
+## 11. Pendências antes de produção
 
-## 11. Licenciamento
+1. **Execução contra uma tenancy de teste** nos 4 exemplos, incluindo `destroy`. Os pontos com maior risco de divergência em relação à API real:
+   - nomes das imagens OKE usados na seleção automática;
+   - estados de ciclo de vida usados pelos waiters;
+   - `entity_type` retornado nos work requests de cluster e node pool.
+2. Conferir as regras de NSG novamente contra a documentação Oracle vigente.
+3. Policies IAM mínimas por cenário, documentadas no README (rede e cluster em compartments diferentes).
 
-- A implementação em Terraform é código novo, escrito a partir da documentação Oracle. Não copia o script original, portanto **não herda a GPL-3.0**. O projeto original será creditado como inspiração no README.
-- **[DECISÃO]** Licença do `oracle-oke`: sugestão **Apache-2.0** ou **UPL-1.0** (a mesma dos módulos Oracle).
-- Se algum trecho do original for reaproveitado literalmente, o repositório passa a exigir GPL-3.0 e os avisos de copyright.
+## 12. Licenciamento
 
-## 12. Roadmap
+O código é original e não copia o script de referência (GPL-3.0), portanto não herda essa licença. **Falta escolher a licença do repositório.** Sugestão: Apache-2.0 ou UPL-1.0.
 
-| Fase | Entrega | Critério de aceite |
-| --- | --- | --- |
-| 0 | Este documento + decisões | Decisões da seção 13 respondidas |
-| 1 | `modules/network` (3 modos) + exemplo 01 + testes com `mock_provider` | `plan` limpo nos 3 modos; testes de validação negativos |
-| 2 | `modules/cluster` + `modules/node-pool` (Flannel e Native) + exemplos 02 e 03 | Cluster `ACTIVE` em tenancy de teste, nos dois CNIs |
-| 3 | `virtual-node-pool`, `schema.yaml`, release para Resource Manager, CI | Stack implantável pelo Console |
-| 4 | Add-ons (`oci_containerengine_addon`), bastion opcional, policies IAM opcionais | A definir |
+## 13. Roadmap
 
-## 13. Decisões pendentes
-
-1. **Motor:** Terraform com módulos próprios (recomendado), Python + SDK ou encapsular `terraform-oci-oke`?
-2. **Compatibilidade:** Terraform ≥ 1.12, OpenTofu ≥ 1.8, ou ambos (ambos é viável se forem evitados recursos exclusivos)?
-3. **Resource Manager** como canal de primeira classe já na Fase 3, ou apenas CLI?
-4. **Tipo de cluster default:** `BASIC_CLUSTER` (sem custo de control plane) ou `ENHANCED_CLUSTER` (cobrado por cluster, necessário para virtual nodes e add-ons gerenciados)?
-5. **Licença** do repositório (seção 11).
-6. **Idioma:** documentação em PT-BR, com nomes de variáveis e código em inglês?
+| Fase | Entrega |
+| --- | --- |
+| 1-2 ✅ | Rede (`create`/`extend`/`existing`), NSGs por CNI, cluster e node pools, plan/apply/destroy |
+| 3 | Validação em tenancy real, virtual node pools (VCN-Native + `ENHANCED_CLUSTER`), policies IAM opcionais |
+| 4 | Add-ons do cluster, bastion opcional, upgrade de versão |

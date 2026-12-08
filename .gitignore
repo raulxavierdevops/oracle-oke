@@ -1,0 +1,10 @@
+__pycache__/
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+# Registro local das implantações (contém OCIDs)
+.oke-foundation/
+# Configurações reais costumam conter OCIDs do cliente
+oke-foundation.yaml

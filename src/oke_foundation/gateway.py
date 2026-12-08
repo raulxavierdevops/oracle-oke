@@ -1,0 +1,86 @@
+"""Cloud gateway interface.
+
+Every OCI call goes through this interface. oci_gateway.OciGateway implements it
+with the OCI Python SDK; the test suite uses an in-memory fake.
+
+Snapshot.attrs per kind:
+  vcn              cidr_blocks, dns_label
+  service_gateway  service_ids
+  route_table      rules: [(destination, destination_type, network_entity_id)]
+  nsg              rules: [(RuleKey, rule_id)]
+  subnet           cidr_block, vcn_id, public, dns_label
+  cluster          cni_type, kubernetes_version, vcn_id
+  node_pool        size, cluster_id, kubernetes_version
+"""
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from .model import Snapshot
+from .rules import RuleKey
+
+
+class CloudGateway(ABC):
+    region: str
+
+    # ---- discovery (read-only) -------------------------------------------
+    @abstractmethod
+    def get_osn_service(self) -> Dict[str, str]:
+        """{'id', 'cidr_block'} of 'All <region> Services in Oracle Services Network'."""
+
+    @abstractmethod
+    def get_vcn(self, vcn_id: str) -> Snapshot: ...
+
+    @abstractmethod
+    def get_subnet(self, subnet_id: str) -> Snapshot: ...
+
+    @abstractmethod
+    def list_vcn_gateways(self, compartment_id: str, vcn_id: str) -> Dict[str, Snapshot]:
+        """First AVAILABLE internet/nat/service gateway of the VCN, keyed by kind."""
+
+    @abstractmethod
+    def list_vcn_subnets(self, compartment_ids: Sequence[str], vcn_id: str) -> List[Snapshot]: ...
+
+    @abstractmethod
+    def find_managed(
+        self,
+        deployment: str,
+        network_compartment: str,
+        cluster_compartment: str,
+        vcn_ids: Sequence[str],
+    ) -> List[Snapshot]:
+        """Every live resource tagged with okef-deployment=<deployment>."""
+
+    @abstractmethod
+    def kubernetes_versions(self) -> List[str]: ...
+
+    @abstractmethod
+    def node_images(self, kubernetes_version: str) -> List[Dict[str, str]]:
+        """OKE node images [{'name', 'id'}] compatible with the version."""
+
+    @abstractmethod
+    def availability_domains(self) -> List[str]: ...
+
+    # ---- mutation -------------------------------------------------------
+    @abstractmethod
+    def create(self, kind: str, name: str, attrs: Dict[str, Any], tags: Dict[str, str]) -> str:
+        """Create and wait until usable. Returns the OCID."""
+
+    @abstractmethod
+    def update(self, kind: str, resource_id: str, attrs: Dict[str, Any]) -> None:
+        """Supported: route_table (rules), node_pool (size)."""
+
+    @abstractmethod
+    def delete(self, kind: str, resource_id: str) -> None:
+        """Delete and wait until gone."""
+
+    @abstractmethod
+    def add_nsg_rules(self, nsg_id: str, rules: List[Tuple[RuleKey, str]]) -> None:
+        """rules: [(RuleKey, description)]."""
+
+    @abstractmethod
+    def remove_nsg_rules(self, nsg_id: str, rule_ids: List[str]) -> None: ...
+
+    def describe_target(self) -> Optional[str]:
+        return None

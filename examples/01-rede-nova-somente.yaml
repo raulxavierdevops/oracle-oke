@@ -1,0 +1,20 @@
+# Cenário 1: somente a fundação de rede (sem cluster), pronta para OCI VCN-Native.
+deployment: rede-oke
+region: sa-saopaulo-1
+compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
+cni: OCI_VCN_IP_NATIVE
+
+network:
+  mode: create
+  vcn_cidrs: ["10.20.0.0/16"]
+  subnets:
+    api:     { cidr: 10.20.0.0/28 }
+    lb:      { cidr: 10.20.1.0/24, public: true }
+    workers: { cidr: 10.20.16.0/20 }
+    pods:    { cidr: 10.20.64.0/18 }
+
+access:
+  api_allowed_cidrs: ["192.168.0.0/16"]   # ex.: rede on-premises via VPN/FastConnect
+
+cluster:
+  enabled: false
