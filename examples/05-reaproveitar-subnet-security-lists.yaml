@@ -1,0 +1,34 @@
+# Cenário 5: VCN existente; reaproveita a subnet corporativa de load balancers
+# e cria as demais. Regras em NSGs e também em Security Lists stateful.
+deployment: app-oke
+region: sa-saopaulo-1
+compartment_ocid: ocid1.compartment.oc1..aaaaaaaaexemplo
+cni: OCI_VCN_IP_NATIVE
+
+network:
+  mode: extend
+  vcn_ocid: ocid1.vcn.oc1.sa-saopaulo-1.aaaaaaaaexemplo
+  existing_subnets:
+    lb: ocid1.subnet.oc1.sa-saopaulo-1.aaaaaaaalbcorporativo
+  subnets:
+    api:     { cidr: 10.0.32.0/28, name: app-oke-k8s-api }
+    workers: { cidr: 10.0.48.0/20, name: app-oke-k8s-nodes }
+    pods:    { cidr: 10.0.128.0/18, name: app-oke-k8s-pods }
+
+security:
+  nsgs: true
+  security_lists: stateful
+
+access:
+  api_allowed_cidrs: ["10.0.0.0/16"]
+
+cluster:
+  enabled: true
+  kubernetes_version: latest
+
+node_pools:
+  pool1:
+    shape: VM.Standard.E5.Flex
+    ocpus: 2
+    memory_gbs: 16
+    size: 3

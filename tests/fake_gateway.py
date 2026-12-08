@@ -56,6 +56,8 @@ class FakeGateway(CloudGateway):
         attrs = dict(o["attrs"])
         if o["kind"] == "nsg":
             attrs["rules"] = [(key, rid) for rid, (key, _) in self.nsg_rules.get(oid, {}).items()]
+        if o["kind"] == "security_list":
+            attrs["rules"] = [key for key, _ in o["attrs"].get("rules", [])]
         if o["kind"] == "route_table":
             attrs["rules"] = [
                 (r["destination"], r["destination_type"], r["network_entity_id"]) for r in o["attrs"].get("rules", [])
@@ -86,6 +88,18 @@ class FakeGateway(CloudGateway):
 
     def find_managed(self, deployment, network_compartment, cluster_compartment, vcn_ids):
         return [self._snap(i) for i, o in self.objects.items() if o["tags"].get(TAG_DEPLOYMENT) == deployment]
+
+    def list_compartments(self):
+        return [
+            {"name": "dev", "id": "ocid1.compartment.oc1..aaaadev", "path": "app/dev"},
+            {"name": "prd", "id": "ocid1.compartment.oc1..aaaaprd", "path": "app/prd"},
+        ]
+
+    def list_vcns(self, compartment_id):
+        return [self._snap(i) for i, o in self.objects.items() if o["kind"] == "vcn" and not o["tags"]]
+
+    def node_shapes(self):
+        return ["VM.Standard.E4.Flex", "VM.Standard.E5.Flex", "VM.Standard.A1.Flex", "VM.Standard3.Flex", "BM.Standard3.64"]
 
     def kubernetes_versions(self):
         return list(self.versions)
@@ -118,8 +132,11 @@ class FakeGateway(CloudGateway):
     def update(self, kind, resource_id, attrs):
         self.calls.append(("update", kind, resource_id))
         obj = self.objects[resource_id]
-        if kind == "route_table":
+        if kind in ("route_table", "security_list"):
             obj["attrs"]["rules"] = attrs["rules"]
+        elif kind == "subnet":
+            obj["attrs"]["route_table_id"] = attrs["route_table_id"]
+            obj["attrs"]["security_list_ids"] = attrs["security_list_ids"]
         elif kind == "node_pool":
             obj["attrs"]["size"] = attrs["size"]
         else:

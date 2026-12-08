@@ -31,6 +31,8 @@ def discover(cfg: C.Config, gw: CloudGateway, log: Log = _noop) -> Inventory:
         inv.gateways = gw.list_vcn_gateways(inv.vcn.compartment_id, inv.vcn.id)
         compartments = sorted({inv.vcn.compartment_id, cfg.network_compartment})
         inv.vcn_subnets = gw.list_vcn_subnets(compartments, inv.vcn.id)
+        for role in cfg.reused_roles():
+            inv.existing_subnets[role] = gw.get_subnet(net.existing_subnets[role])
     elif net.mode == "existing":
         log("Lendo as subnets existentes...")
         for role, ocid in net.existing_subnets.items():
@@ -111,10 +113,15 @@ def validate_online(cfg: C.Config, inv: Inventory) -> Findings:
 
     if net.mode == "extend" and inv.vcn:
         vcn_cidrs = inv.vcn.attrs["cidr_blocks"]
-        roles = cfg.roles()
-        new = {r: s.cidr for r, s in net.subnets.items() if r in roles}
-        C.validate_layout(f, cfg, vcn_cidrs, new)
+        created = cfg.created_roles()
+        new = {r: net.subnets[r].cidr for r in created}
+        reused = {r: snap.attrs["cidr_block"] for r, snap in inv.existing_subnets.items()}
+        C.validate_layout(f, cfg, vcn_cidrs, {**reused, **new})
+        for role, snap in inv.existing_subnets.items():
+            if snap.attrs["vcn_id"] != inv.vcn.id:
+                f.error(f"subnet reaproveitada '{role}' ({snap.name}) não pertence à VCN {inv.vcn.name}")
         ours = {snap.id for addr, snap in inv.managed.items() if addr.startswith("subnet.")}
+        ours |= {snap.id for snap in inv.existing_subnets.values()}
         for other in inv.vcn_subnets:
             if other.id in ours:
                 continue
@@ -132,10 +139,13 @@ def validate_online(cfg: C.Config, inv: Inventory) -> Findings:
                     f"DNS label '{label}' da subnet '{role}' já é usado pela subnet '{taken[label]}'; "
                     f"defina network.subnets.{role}.dns_label"
                 )
-        needs_igw = any(net.subnets[r].public for r in roles if r in net.subnets)
-        required = ["service_gateway"]
-        if cfg.access.workers_internet_egress:
-            required.append("nat_gateway")
+        needs_igw = any(net.subnets[r].public for r in created)
+        has_private = any(not net.subnets[r].public for r in created)
+        required = []
+        if has_private:
+            required.append("service_gateway")
+            if cfg.access.workers_internet_egress:
+                required.append("nat_gateway")
         if needs_igw:
             required.append("internet_gateway")
         for kind in required:
@@ -153,6 +163,15 @@ def validate_online(cfg: C.Config, inv: Inventory) -> Findings:
         if not inv.vcn.attrs.get("dns_label"):
             f.warn("A VCN não tem DNS label: as subnets serão criadas sem DNS label")
 
+    for role, snap in inv.existing_subnets.items():
+        if snap.attrs.get("availability_domain"):
+            f.error(f"subnet '{role}' ({snap.name}) é específica de AD; o OKE exige subnets regionais")
+        if role in ("workers", "pods") and snap.attrs.get("public"):
+            f.warn(f"subnet '{role}' ({snap.name}) é pública; recomenda-se subnet privada")
+    api = inv.existing_subnets.get("api")
+    if api and cfg.cluster.enabled and cfg.cluster.public_api_endpoint and not api.attrs.get("public"):
+        f.error("cluster.public_api_endpoint: true exige que a subnet 'api' seja pública")
+
     if net.mode == "existing":
         vcns = {s.attrs["vcn_id"] for s in inv.existing_subnets.values()}
         if len(vcns) > 1:
@@ -160,16 +179,6 @@ def validate_online(cfg: C.Config, inv: Inventory) -> Findings:
         elif inv.vcn:
             cidrs = {r: s.attrs["cidr_block"] for r, s in inv.existing_subnets.items()}
             C.validate_layout(f, cfg, inv.vcn.attrs["cidr_blocks"], cidrs)
-        for role, snap in inv.existing_subnets.items():
-            if snap.attrs.get("availability_domain"):
-                f.error(f"subnet '{role}' ({snap.name}) é específica de AD; o OKE recomenda subnets regionais")
-            if role in ("workers", "pods") and snap.attrs.get("public"):
-                f.warn(f"subnet '{role}' ({snap.name}) é pública; recomenda-se subnet privada")
-        api = inv.existing_subnets.get("api")
-        if api and cfg.cluster.enabled and cfg.cluster.public_api_endpoint and not api.attrs.get("public"):
-            f.error("cluster.public_api_endpoint: true exige que a subnet 'api' seja pública")
-        if not cfg.network.create_nsgs:
-            f.warn("network.create_nsgs: false; o cluster será criado sem NSGs (regras ficam por sua conta)")
 
     if cfg.cluster.enabled:
         version = resolve_kubernetes_version(cfg, inv)

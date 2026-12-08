@@ -1,0 +1,157 @@
+# Passo a passo: OKE pelo Cloud Shell, sem credenciais
+
+O `oke-foundation` usa a **sessão já autenticada** do ambiente. No **OCI Cloud Shell** você já está logado: não há chave, token ou arquivo de configuração para criar, e **nenhuma credencial é gravada** pela ferramenta.
+
+> Ferramenta não oficial, sem suporte da Oracle. Use primeiro em um compartment de testes.
+
+## 1. Pré-requisito: permissões
+
+O seu usuário precisa pertencer a um grupo com permissão para criar os recursos. Peça ao administrador da tenancy, trocando `<grupo>` e `<compartment>`:
+
+```
+Allow group <grupo> to use cloud-shell in tenancy
+Allow group <grupo> to inspect compartments in tenancy
+Allow group <grupo> to manage virtual-network-family in compartment <compartment>
+Allow group <grupo> to manage cluster-family in compartment <compartment>
+Allow group <grupo> to manage instance-family in compartment <compartment>
+```
+
+Administradores da tenancy já têm essas permissões. As políticas oficiais e as variações (por exemplo, rede e cluster em compartments diferentes) estão em [Policy Configuration for Cluster Creation and Deployment](https://docs.oracle.com/en-us/iaas/Content/ContEng/Concepts/contengpolicyconfig.htm).
+
+## 2. Abrir o Cloud Shell
+
+No Console da OCI, selecione a **região** onde o cluster será criado e clique no ícone **Cloud Shell** (`>_`), no canto superior direito. O assistente usa essa região como padrão.
+
+## 3. Instalar (uma única vez)
+
+Confira a versão do Python, que precisa ser 3.8 ou superior:
+
+```bash
+python3 --version
+```
+
+Clone o repositório:
+
+```bash
+git clone https://github.com/raulxavierdevops/oracle-oke.git
+```
+
+Crie um ambiente isolado e instale:
+
+```bash
+python3 -m venv ~/okef && source ~/okef/bin/activate && pip install ./oracle-oke
+```
+
+Se o repositório for privado, o `git clone` vai pedir autenticação no GitHub. Alternativa: baixe o `.zip` do repositório e envie pelo menu do Cloud Shell (⚙ → *Upload*), depois rode `unzip` e o `pip install`.
+
+Nas próximas sessões, basta reativar o ambiente:
+
+```bash
+source ~/okef/bin/activate
+```
+
+## 4. Responder o assistente
+
+```bash
+oke-foundation wizard
+```
+
+Em cada pergunta, **Enter aceita o valor recomendado** mostrado entre colchetes. Ctrl+C cancela sem criar nada.
+
+| Passo | O que é perguntado | Recomendado (Enter) | Alternativas |
+| --- | --- | --- | --- |
+| 1. Ambiente | região | região do Cloud Shell | qualquer região |
+| 2. Nome | prefixo dos recursos | `oke-dev` | qualquer nome (2-30 caracteres) |
+| 3. Compartment | destino | (sem padrão) | escolher na lista, filtrar digitando parte do nome ou colar o OCID |
+| 4. CNI | rede dos pods | VCN-Native | Flannel |
+| 5. Rede | VCN | criar nova, `<nome>-vcn`, `10.0.0.0/16` | usar VCN existente da lista (ou colar o OCID) |
+| | endpoint da API | privado | público |
+| | load balancers | públicos | privados |
+| | subnets | nomes e blocos sugeridos (sem colidir com subnets existentes) | editar nome, CIDR e visibilidade de cada uma; reaproveitar subnets existentes da VCN |
+| 6. Segurança | onde ficam as regras | NSGs | NSGs + Security Lists, ou só Security Lists, nos modos stateful ou stateless |
+| 7. Acesso | quem acessa a API e os LBs, saída para internet, SSH | API privada: a própria VCN; LB aberto em 80/443; saída via NAT; sem SSH | CIDRs, portas, SSH com chave |
+| 8. Cluster | criar agora? | sim, **versão mais recente da lista** | outra versão da lista; Enhanced; ou não criar (só a rede) |
+| 9. Node pool | shape e tamanho | `VM.Standard.E5.Flex`, 2 OCPU, 16 GB, 3 nodes | outros shapes (ARM, Intel), quantidades |
+
+Ao final, a configuração é gravada em `oke-foundation.yaml`, um arquivo legível que você pode revisar e versionar. Ele contém apenas OCIDs e parâmetros, nunca credenciais.
+
+Para conferir as versões do Kubernetes antes de começar:
+
+```bash
+oke-foundation versions
+```
+
+## 5. Revisar o plano e criar
+
+O assistente oferece mostrar o plano na hora. Você também pode fazer isso depois:
+
+```bash
+oke-foundation plan -c oke-foundation.yaml
+```
+
+```
+  + vcn.main               oke-dev-vcn                        10.0.0.0/16
+  + nsg.workers            oke-dev-nsg-workers                13 regra(s)
+  + subnet.workers         oke-dev-sn-workers                 10.0.16.0/20 (privada)
+  + cluster.main           oke-dev                            BASIC_CLUSTER, OCI_VCN_IP_NATIVE, v1.34.1, endpoint privado
+  ...
+Resumo: 18 a criar, 0 a alterar, 0 a remover ...
+```
+
+Nada é criado até você digitar `sim`:
+
+```bash
+oke-foundation apply -c oke-foundation.yaml
+```
+
+A criação do cluster e dos nodes leva de 10 a 20 minutos. Se algo falhar no meio, rode o `apply` de novo: ele continua de onde parou, sem duplicar recursos.
+
+## 6. Acessar o cluster
+
+O `apply` imprime, e `oke-foundation output -c oke-foundation.yaml` repete, o comando para gerar o kubeconfig. No Cloud Shell, `oci` e `kubectl` já estão instalados.
+
+Gere o kubeconfig com o comando impresso. Exemplo:
+
+```bash
+oci ce cluster create-kubeconfig --cluster-id <ocid> --region <região> --file $HOME/.kube/config --token-version 2.0.0 --kube-endpoint PRIVATE_ENDPOINT
+```
+
+Depois, confira os nodes:
+
+```bash
+kubectl get nodes
+```
+
+**Endpoint privado:** o Cloud Shell só alcança a API pela rede privada da VCN. No Cloud Shell, abra o menu **Network** → *Ephemeral private network setup* e escolha a VCN e uma subnet privada, por exemplo a `workers`. Para isso funcionar, o CIDR dessa subnet precisa estar em `access.api_allowed_cidrs`; o assistente já sugere a VCN inteira. As alternativas são um bastion ou uma VPN.
+
+## 7. Alterar ou remover
+
+- **Alterar:** edite o `oke-foundation.yaml` (por exemplo, `size` do node pool, CIDRs de acesso ou `security_lists`) e rode `plan` e depois `apply`. Só a diferença é aplicada.
+- **Remover:**
+
+  ```bash
+  oke-foundation destroy -c oke-foundation.yaml
+  ```
+
+  O comando pede o nome da implantação para confirmar. Remove **apenas** o que a ferramenta criou: VCNs, gateways e subnets reaproveitados não são tocados. Antes, apague os Services `LoadBalancer` e os PVCs no Kubernetes, porque os load balancers e volumes criados pelo cluster impedem a remoção das subnets.
+
+## Fora do Cloud Shell
+
+Qualquer máquina com o **OCI CLI já configurado** funciona da mesma forma. A ferramenta detecta a autenticação disponível:
+
+| Ambiente | Detectado por | Forçar com |
+| --- | --- | --- |
+| Cloud Shell | `OCI_CLI_CLOUD_SHELL` / `OCI_CLI_AUTH=instance_obo_user` | `--auth cloud_shell` |
+| VM com instance principal | `OCI_CLI_AUTH=instance_principal` | `--auth instance_principal` |
+| Session token (`oci session authenticate`) | `OCI_CLI_AUTH=security_token` | `--auth security_token` |
+| Perfil do `~/.oci/config` | padrão | `--auth api_key --profile <perfil>` |
+
+## Security Lists: stateful ou stateless?
+
+| | NSG (padrão) | Security List stateful | Security List stateless |
+| --- | --- | --- | --- |
+| Onde se aplica | VNICs do cluster (endpoint, nodes, pods) | toda a subnet | toda a subnet |
+| Tráfego de retorno | automático | automático | precisa de regra explícita (gerada pela ferramenta) |
+| Quando usar | sempre que possível | exigência de controle por subnet | exigência específica (volume altíssimo de conexões, política corporativa) |
+
+A OCI permite um pacote quando NSGs **ou** Security Lists o permitem. Por isso, combinar os dois não restringe mais. Com `security_lists: none`, as subnets criadas recebem uma lista **vazia**, em vez da lista padrão da VCN, que libera SSH para a internet.

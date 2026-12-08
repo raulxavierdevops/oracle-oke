@@ -9,13 +9,59 @@ from .model import OkeFoundationError
 METHODS = ("auto", "api_key", "security_token", "instance_principal", "resource_principal", "cloud_shell")
 CLOUD_SHELL_TOKEN = "/etc/oci/delegation_token"
 
+# Values of OCI_CLI_AUTH (as used by the OCI CLI) -> method of this tool
+_CLI_AUTH = {
+    "api_key": "api_key",
+    "security_token": "security_token",
+    "instance_principal": "instance_principal",
+    "resource_principal": "resource_principal",
+    "instance_obo_user": "cloud_shell",
+}
+
+DESCRIPTION = {
+    "cloud_shell": "Cloud Shell (sessão do usuário logado no Console; nenhuma chave necessária)",
+    "instance_principal": "instance principal (permissões do dynamic group da instância)",
+    "resource_principal": "resource principal (permissões do recurso OCI)",
+    "security_token": "session token do OCI CLI (oci session authenticate)",
+    "api_key": "API key do perfil do OCI CLI (~/.oci/config)",
+}
+
+
+def default_config_file() -> str:
+    return os.environ.get("OCI_CLI_CONFIG_FILE") or os.environ.get("OCI_CONFIG_FILE") or "~/.oci/config"
+
+
+def detect_method() -> str:
+    """Pick the authentication already available in the environment."""
+    cli_auth = os.environ.get("OCI_CLI_AUTH", "").lower()
+    if os.environ.get("OCI_CLI_CLOUD_SHELL", "").lower() == "true" or cli_auth == "instance_obo_user":
+        return "cloud_shell"
+    if cli_auth in _CLI_AUTH:
+        return _CLI_AUTH[cli_auth]
+    return "api_key"
+
+
+def default_region(method: str, config_file: str, profile: str) -> Optional[str]:
+    """Region of the current environment (Cloud Shell/CLI variables or CLI profile)."""
+    for var in ("OCI_REGION", "OCI_CLI_REGION"):
+        if os.environ.get(var):
+            return os.environ[var]
+    if method in ("api_key", "security_token", "cloud_shell"):
+        try:
+            import oci
+
+            return oci.config.from_file(os.path.expanduser(config_file), profile).get("region")
+        except Exception:  # noqa: BLE001 - no profile: the caller asks for the region
+            return None
+    return None
+
 
 def build(method: str, region: str, config_file: str, profile: str) -> Tuple[dict, Optional[object], Optional[str]]:
     """Return (oci_config, signer, tenancy_id)."""
     import oci  # imported lazily so `validate --offline` works without credentials
 
     if method == "auto":
-        method = "cloud_shell" if os.environ.get("OCI_CLI_CLOUD_SHELL", "").lower() == "true" else "api_key"
+        method = detect_method()
 
     try:
         if method == "api_key":

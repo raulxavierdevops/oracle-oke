@@ -78,7 +78,7 @@ def apply(plan: P.Plan, cfg: Config, inv: Inventory, gw: CloudGateway, log: Log)
 
 def _attrs_for_api(res: Resource, ids: Dict[str, str]) -> dict:
     attrs = {k: v for k, v in res.attrs.items() if not (res.kind == "nsg" and k == "rules")}
-    return P.resolve_refs(attrs, ids)
+    return P.resolve_refs(attrs, ids)  # security list rules are tuples and pass through unchanged
 
 
 # ---------------------------------------------------------------------------

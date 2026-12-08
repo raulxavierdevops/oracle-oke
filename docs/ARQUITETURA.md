@@ -1,6 +1,7 @@
 # Oracle OKE Foundation: arquitetura
 
-> **Status:** Fases 1 e 2 implementadas: rede nos três modos e cluster com node pools, em Flannel e VCN-Native.
+> **Status:** rede (criar, complementar ou reaproveitar por papel), NSGs e Security Lists (stateful/stateless), cluster e node pools em Flannel e VCN-Native, além do assistente interativo.
+> Guia de uso: [PASSO-A-PASSO.md](PASSO-A-PASSO.md).
 > Os testes rodam contra uma OCI simulada em memória. Ainda **não houve execução contra uma tenancy real** (seção 11).
 
 ## 1. Objetivo e escopo
@@ -25,8 +26,8 @@ Dois eixos independentes: **`network.mode`** × **`cluster.enabled`**.
 | `network.mode` | O que faz | Removido no `destroy` |
 | --- | --- | --- |
 | `create` | Cria VCN, IGW, NAT, SGW, route tables, security list vazia, NSGs e subnets | Tudo |
-| `extend` | Usa uma VCN existente e reutiliza seus gateways. Cria subnets, route tables e NSGs (equivale ao script original). Com `create_missing_gateways: true`, cria os gateways ausentes | Só o que criou |
-| `existing` | Usa subnets prontas e cria apenas os NSGs (desligável com `create_nsgs: false`) | Só os NSGs |
+| `extend` | Usa uma VCN existente e reutiliza seus gateways. Cria as subnets, route tables e NSGs necessários (equivale ao script original). Papéis listados em `existing_subnets` reaproveitam subnets da VCN; os demais são criados. Com `create_missing_gateways: true`, cria os gateways ausentes | Só o que criou |
+| `existing` | Usa somente subnets prontas (todos os papéis) e cria os NSGs (desligável com `security.nsgs: false`) | Só os NSGs |
 
 | Cenário | Exemplo |
 | --- | --- |
@@ -34,6 +35,7 @@ Dois eixos independentes: **`network.mode`** × **`cluster.enabled`**.
 | Cluster Flannel em subnets existentes | [`examples/02-rede-existente-flannel.yaml`](../examples/02-rede-existente-flannel.yaml) |
 | Completo, VCN-Native | [`examples/03-completo-vcn-native.yaml`](../examples/03-completo-vcn-native.yaml) |
 | Complementar VCN existente | [`examples/04-vcn-existente-extend.yaml`](../examples/04-vcn-existente-extend.yaml) |
+| VCN existente, reaproveitando uma subnet, com Security Lists | [`examples/05-reaproveitar-subnet-security-lists.yaml`](../examples/05-reaproveitar-subnet-security-lists.yaml) |
 
 Para isolar o ciclo de vida da rede e do cluster em produção, use duas implantações (dois valores de `deployment`): uma só de rede (`cluster.enabled: false`) e outra com `mode: existing` apontando para as subnets da primeira. Assim, o `destroy` do cluster não alcança a rede.
 
@@ -41,7 +43,9 @@ Para isolar o ciclo de vida da rede e do cluster em produção, use duas implant
 
 ```bash
 pip install .                                  # ou: pip install -e '.[dev]'
-oke-foundation init -o oke-foundation.yaml     # gera configuração de exemplo comentada
+oke-foundation wizard                          # assistente: gera oke-foundation.yaml (e opcionalmente aplica)
+oke-foundation versions                        # versões do Kubernetes disponíveis na região
+oke-foundation init -o oke-foundation.yaml     # referência com todas as opções comentadas
 oke-foundation validate -c oke-foundation.yaml # estática + contra a OCI (--offline: só estática)
 oke-foundation plan     -c oke-foundation.yaml # o que será criado/alterado/removido
 oke-foundation apply    -c oke-foundation.yaml # mostra o plano e pede 'sim'
@@ -49,7 +53,8 @@ oke-foundation output   -c oke-foundation.yaml # OCIDs + comando de kubeconfig
 oke-foundation destroy  -c oke-foundation.yaml # pede o nome da implantação
 ```
 
-- **Autenticação** (`--auth`): `auto` (Cloud Shell quando detectado, senão API key), `api_key`, `security_token`, `instance_principal`, `resource_principal` ou `cloud_shell`. Também há `--profile` e `--oci-config`.
+- **Autenticação sem credenciais próprias:** `--auth auto` (padrão) usa a sessão do ambiente. O Cloud Shell é reconhecido por `OCI_CLI_CLOUD_SHELL` ou `OCI_CLI_AUTH=instance_obo_user`; instance principal, resource principal e session token, por `OCI_CLI_AUTH`; nos demais casos, o perfil do `~/.oci/config`. A região padrão vem de `OCI_REGION`/`OCI_CLI_REGION` ou do perfil. O arquivo de configuração nunca contém credenciais.
+- **Assistente (`wizard`):** 9 passos (ambiente, nome, compartment, CNI, rede, segurança, acesso, cluster, node pool). Cada passo tem um padrão recomendado (Enter), a escolha de um recurso existente pela lista (filtrável por texto, ou colando o OCID) e a opção de definir o próprio valor, com validação imediata. Ele lista as versões do Kubernetes da região e sugere blocos CIDR livres (`netcalc.suggest_layout`): o layout legível /28, /24, /20, /18 numa /16, reduzido proporcionalmente em VCNs pequenas ou ocupadas. Ao final, grava o YAML e oferece plan e apply.
 - **Automação:** `apply --auto-approve`, `plan --json` e `plan --detailed-exitcode` (código 4 quando há mudanças). Não há prompt interativo obrigatório, ao contrário do aviso de isenção do script original.
 - **Códigos de saída:** 0 sucesso, 1 erro de execução/OCI, 2 configuração inválida, 3 cancelado, 4 plano com mudanças.
 
@@ -58,9 +63,11 @@ oke-foundation destroy  -c oke-foundation.yaml # pede o nome da implantação
 ```
 src/oke_foundation/
 ├── cli.py           # comandos, confirmação, registro local
+├── wizard.py        # assistente interativo (gera o YAML)
 ├── config.py        # YAML estrito (rejeita chaves desconhecidas) + validação estática
 ├── netcalc.py       # sobreposição, contenção e capacidade de CIDRs
 ├── rules.py         # matriz de regras de NSG por CNI (funções puras)
+├── seclists.py      # Security Lists derivadas da mesma matriz (stateful/stateless)
 ├── discovery.py     # leitura da OCI + validações que dependem dela
 ├── desired.py       # configuração + descoberta -> lista de recursos desejados
 ├── planner.py       # diff desejado x existente -> plano ordenado
@@ -117,7 +124,7 @@ Se `network.subnets` for omitido e a VCN for /16, esse layout é aplicado automa
 | `rt-private` | `0.0.0.0/0` | NAT Gateway (omitida se `workers_internet_egress: false`) |
 | `rt-private` | `All <região> Services in Oracle Services Network` | Service Gateway |
 
-As subnets criadas recebem uma **security list vazia** (`sl-empty`) para não herdar a lista padrão da VCN, que libera SSH de `0.0.0.0/0`. Todo o controle de tráfego fica nos NSGs.
+As subnets criadas nunca herdam a Security List padrão da VCN, que libera SSH de `0.0.0.0/0`. Recebem uma lista vazia (`sl-empty`, com `security_lists: none`) ou a lista do seu papel (seção 8.1). Subnets reaproveitadas mantêm suas route tables e Security Lists intactas.
 
 ### 7.3 Planejamento de IPs (validado antes de criar)
 
@@ -126,7 +133,11 @@ As subnets criadas recebem uma **security list vazia** (`sl-empty`) para não he
 - `workers`: IPs utilizáveis (total − 3 reservados pela OCI) ≥ soma dos `size`.
 - `pods` (VCN-Native): IPs utilizáveis ≥ Σ(`size` × `max_pods_per_node`). Com folga menor que 20%, a ferramenta emite um aviso.
 
-## 8. Segurança (NSGs)
+## 8. Segurança
+
+`security.nsgs` (padrão `true`) e `security.security_lists` (`none`, `stateful` ou `stateless`) são independentes. A OCI permite um pacote quando um NSG **ou** uma Security List o permite, então usar os dois não restringe mais, apenas duplica as regras. Desligar ambos é recusado quando há subnets criadas.
+
+### 8.1 NSGs
 
 Regras definidas em [`rules.py`](../src/oke_foundation/rules.py), entre NSGs e não entre CIDRs, conforme [Network Resource Configuration for Cluster Creation](https://docs.oracle.com/en-us/iaas/Content/ContEng/Concepts/contengnetworkconfig.htm). Para listar todas as regras: `oke-foundation plan -v`.
 
@@ -144,15 +155,24 @@ Defaults restritivos, em relação ao script original:
 | Item | Original | Agora |
 | --- | --- | --- |
 | SSH nos workers | `0.0.0.0/0:22` | Sem regra. `0.0.0.0/0` é recusado |
-| API 6443 | `0.0.0.0/0` | Só a VCN. `0.0.0.0/0` exige `allow_public_api_from_anywhere: true` |
-| Security list padrão da VCN | Herdada | Substituída por lista vazia |
+| API 6443 | `0.0.0.0/0` | Só os nodes e os CIDRs de `api_allowed_cidrs` (o assistente sugere a VCN quando o endpoint é privado). `0.0.0.0/0` exige `allow_public_api_from_anywhere: true` |
+| Security list padrão da VCN | Herdada | Substituída por lista vazia ou pela lista do papel |
+
+### 8.2 Security Lists (opcionais)
+
+Geradas por [`seclists.py`](../src/oke_foundation/seclists.py) a partir da **mesma matriz** dos NSGs, uma lista por subnet criada (`sl-api`, `sl-workers`, `sl-pods`, `sl-lb`). Cada referência a NSG vira o CIDR da subnet correspondente, inclusive de subnets reaproveitadas.
+
+- **stateful:** a OCI rastreia a conexão e libera o retorno automaticamente. Recomendado.
+- **stateless:** sem rastreamento. Para cada regra TCP/UDP/all, a ferramenta gera a regra de retorno na direção oposta, com as portas de destino originais como portas de origem. ICMP 3/4 não ganha retorno. A configuração emite um aviso, porque o retorno fica liberado de forma ampla, como `0.0.0.0/0` de volta quando há saída para a internet.
+
+Regras alteradas manualmente são detectadas e restauradas pelo `apply`. Trocar o modo depois de criar também funciona: o plano cria as novas listas, atualiza a associação das subnets e remove a lista antiga.
 
 ## 9. Validações
 
 | Nível | Exemplos |
 | --- | --- |
-| Estática (`validate --offline`) | chaves desconhecidas no YAML, formato de OCIDs e CIDRs, compartment raiz, subnets obrigatórias por CNI, sobreposições, capacidade, shapes Flex sem OCPU/memória, endpoint público em subnet privada |
-| Online (`validate`, `plan`, `apply`) | VCN e gateways existentes, SGW com *All Services*, sobreposição e DNS label com subnets existentes, subnets de VCNs diferentes, subnets específicas de AD, versão do Kubernetes disponível, imagem compatível com versão e arquitetura do shape (x86, ARM, GPU), ADs, recursos gerenciados duplicados, troca de CNI |
+| Estática (`validate --offline`) | chaves desconhecidas no YAML, formato de OCIDs e CIDRs, compartment raiz, subnets obrigatórias por CNI, mesma subnet criada e reaproveitada, sobreposições, capacidade, shapes Flex sem OCPU/memória, endpoint público em subnet privada, nenhuma regra de segurança |
+| Online (`validate`, `plan`, `apply`) | VCN e gateways existentes, SGW com *All Services*, sobreposição e DNS label com subnets existentes, subnet reaproveitada de outra VCN, subnets de VCNs diferentes, subnets específicas de AD, mudança de visibilidade ou CIDR de subnet criada, versão do Kubernetes disponível, imagem compatível com versão e arquitetura do shape (x86, ARM, GPU), ADs, recursos gerenciados duplicados, troca de CNI |
 
 ## 10. Testes
 
@@ -163,11 +183,13 @@ pytest
 
 - `test_config.py` / `test_rules.py`: validação estática, matriz de regras e seleção de imagem.
 - `test_lifecycle.py`: fluxos completos pela CLI contra a OCI simulada, incluindo criação nos três modos, idempotência, retomada após falha, correção de drift, resize, troca de CNI bloqueada, remoção de órfãos e `destroy` sem tocar recursos pré-existentes. A simulação recusa operações fora de ordem, como OCI: remover VCN com dependentes ou NSG referenciado por outro.
-- `test_oci_gateway.py`: montagem dos modelos do SDK (cluster e node pool por CNI, subnets, ida e volta das regras de NSG, lotes de 25 regras), com os clientes OCI substituídos por mocks.
+- `test_security_and_reuse.py`: Security Lists stateful/stateless, troca de modo após criar, drift, reaproveitamento parcial de subnets, nomes personalizados e sugestão de CIDRs.
+- `test_wizard.py`: o assistente com respostas roteirizadas (caminho recomendado, escolhas personalizadas, respostas inválidas, VCN existente com subnet reaproveitada, cancelamento), além do comando `versions` e da detecção de autenticação.
+- `test_oci_gateway.py`: montagem dos modelos do SDK (cluster e node pool por CNI, subnets, ida e volta das regras de NSG e Security Lists, lotes de 25 regras), com os clientes OCI substituídos por mocks.
 
 ## 11. Pendências antes de produção
 
-1. **Execução contra uma tenancy de teste** nos 4 exemplos, incluindo `destroy`. Os pontos com maior risco de divergência em relação à API real:
+1. **Execução contra uma tenancy de teste**, pelo Cloud Shell, com o `wizard` e os 5 exemplos, incluindo `destroy`. Também é preciso confirmar no Cloud Shell real a detecção de autenticação e região, e a versão do Python. Os pontos com maior risco de divergência em relação à API real:
    - nomes das imagens OKE usados na seleção automática;
    - estados de ciclo de vida usados pelos waiters;
    - `entity_type` retornado nos work requests de cluster e node pool.

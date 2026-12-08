@@ -7,7 +7,7 @@ name = "oke-foundation"
 version = "0.1.0"
 description = "Fundação de rede e cluster OKE (Flannel ou OCI VCN-Native) na Oracle Cloud"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.8"
 dependencies = ["oci>=2.130", "PyYAML>=6.0"]
 
 [project.optional-dependencies]

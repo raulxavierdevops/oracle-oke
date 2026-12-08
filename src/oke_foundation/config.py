@@ -20,6 +20,7 @@ CNI_NATIVE = "OCI_VCN_IP_NATIVE"
 CNI_TYPES = (CNI_FLANNEL, CNI_NATIVE)
 NETWORK_MODES = ("create", "extend", "existing")
 CLUSTER_TYPES = ("BASIC_CLUSTER", "ENHANCED_CLUSTER")
+SECURITY_LIST_MODES = ("none", "stateful", "stateless")
 SUBNET_ROLES = ("api", "workers", "pods", "lb")
 REQUIRED_ROLES = ("api", "workers", "lb")
 ANYWHERE = "0.0.0.0/0"
@@ -36,6 +37,7 @@ class SubnetSpec:
     cidr: str
     public: bool = False
     dns_label: Optional[str] = None
+    name: Optional[str] = None  # default: <deployment>-sn-<papel>
 
 
 @dataclass
@@ -44,11 +46,18 @@ class NetworkConfig:
     compartment_ocid: Optional[str] = None  # default: top-level compartment_ocid
     vcn_cidrs: List[str] = field(default_factory=lambda: ["10.0.0.0/16"])
     vcn_dns_label: Optional[str] = None
+    vcn_name: Optional[str] = None  # create; default: <deployment>-vcn
     vcn_ocid: Optional[str] = None  # extend
     create_missing_gateways: bool = False  # extend
-    existing_subnets: Dict[str, str] = field(default_factory=dict)  # existing: role -> OCID
-    create_nsgs: bool = True
+    # extend: papéis reaproveitados (os demais são criados); existing: todos os papéis
+    existing_subnets: Dict[str, str] = field(default_factory=dict)
     subnets: Dict[str, SubnetSpec] = field(default_factory=dict)
+
+
+@dataclass
+class SecurityConfig:
+    nsgs: bool = True  # NSGs por papel (recomendado)
+    security_lists: str = "none"  # none | stateful | stateless (só nas subnets criadas)
 
 
 @dataclass
@@ -96,6 +105,7 @@ class Config:
     cni: str
     network: NetworkConfig = field(default_factory=NetworkConfig)
     access: AccessConfig = field(default_factory=AccessConfig)
+    security: SecurityConfig = field(default_factory=SecurityConfig)
     cluster: ClusterConfig = field(default_factory=ClusterConfig)
     node_pools: Dict[str, NodePoolConfig] = field(default_factory=dict)
     freeform_tags: Dict[str, str] = field(default_factory=dict)
@@ -121,6 +131,18 @@ class Config:
         """Subnet roles this deployment needs."""
         return [r for r in SUBNET_ROLES if r != "pods" or self.is_native]
 
+    def reused_roles(self) -> List[str]:
+        """Roles served by pre-existing subnets."""
+        if self.network.mode == "create":
+            return []
+        return [r for r in self.roles() if r in self.network.existing_subnets]
+
+    def created_roles(self) -> List[str]:
+        """Roles whose subnets this tool creates."""
+        if self.network.mode == "existing":
+            return []
+        return [r for r in self.roles() if r not in self.reused_roles()]
+
 
 # ---------------------------------------------------------------------------
 # Loading
@@ -145,8 +167,13 @@ def _build(cls, data: Any, path: str):
             if not isinstance(value, dict):
                 raise ConfigError(f"'{sub}' deve ser um mapa nome -> node pool")
             kwargs[name] = {k: _build(NodePoolConfig, v, f"{sub}.{k}") for k, v in value.items()}
-        elif cls is Config and name in ("network", "access", "cluster"):
-            nested = {"network": NetworkConfig, "access": AccessConfig, "cluster": ClusterConfig}[name]
+        elif cls is Config and name in ("network", "access", "security", "cluster"):
+            nested = {
+                "network": NetworkConfig,
+                "access": AccessConfig,
+                "security": SecurityConfig,
+                "cluster": ClusterConfig,
+            }[name]
             kwargs[name] = _build(nested, value, sub)
         else:
             kwargs[name] = value
@@ -164,7 +191,8 @@ def _build(cls, data: Any, path: str):
 
 def from_dict(data: Dict[str, Any]) -> Config:
     cfg = _build(Config, data, "")
-    if cfg.network.mode in ("create", "extend") and not cfg.network.subnets:
+    net = cfg.network
+    if net.mode in ("create", "extend") and not net.subnets and not net.existing_subnets:
         cfg.network.subnets = default_subnets(cfg.network.vcn_cidrs[0] if cfg.network.mode == "create" else None)
     return cfg
 
@@ -258,17 +286,39 @@ def validate_static(cfg: Config) -> Findings:
         if not net.vcn_ocid:
             f.error("network.vcn_ocid: obrigatório no modo 'extend'")
         _check_ocid(f, net.vcn_ocid, "vcn", "network.vcn_ocid")
+        _validate_existing_subnets(f, cfg)
         _validate_subnet_specs(f, cfg)
     elif net.mode == "existing":
         for role in cfg.roles():
             if role not in net.existing_subnets:
                 f.error(f"network.existing_subnets.{role}: obrigatório no modo 'existing' com CNI {cfg.cni}")
-        for role, ocid in net.existing_subnets.items():
-            if role not in SUBNET_ROLES:
-                f.error(f"network.existing_subnets: papel desconhecido '{role}'")
-            _check_ocid(f, ocid, "subnet", f"network.existing_subnets.{role}")
+        _validate_existing_subnets(f, cfg)
         if net.subnets:
             f.warn("network.subnets é ignorado no modo 'existing'")
+    if net.mode == "create" and net.existing_subnets:
+        f.error("network.existing_subnets não se aplica ao modo 'create' (use 'extend' para reaproveitar subnets)")
+    if net.vcn_name and net.mode != "create":
+        f.warn("network.vcn_name só se aplica ao modo 'create'")
+
+    # --- security -----------------------------------------------------------
+    sec = cfg.security
+    if sec.security_lists not in SECURITY_LIST_MODES:
+        f.error(f"security.security_lists: valor '{sec.security_lists}' inválido; use {', '.join(SECURITY_LIST_MODES)}")
+    elif not sec.nsgs and sec.security_lists == "none":
+        if cfg.created_roles():
+            f.error(
+                "security: com nsgs: false e security_lists: none as subnets criadas não teriam regras "
+                "e o cluster não funcionaria. Habilite NSGs ou Security Lists"
+            )
+        else:
+            f.warn("security: sem NSGs; valem apenas as Security Lists já associadas às subnets existentes")
+    if sec.security_lists != "none" and not cfg.created_roles():
+        f.warn("security.security_lists só é aplicada a subnets criadas pela ferramenta; aqui nenhuma será criada")
+    if sec.security_lists == "stateless":
+        f.warn(
+            "Security Lists stateless exigem regras de retorno explícitas; elas são geradas automaticamente "
+            "e liberam o tráfego de resposta de forma ampla. Prefira 'stateful' salvo exigência específica"
+        )
 
     # --- access ----------------------------------------------------------
     _check_cidrs(f, acc.api_allowed_cidrs, "access.api_allowed_cidrs")
@@ -289,7 +339,7 @@ def validate_static(cfg: Config) -> Findings:
     if cl.enabled:
         if cl.kubernetes_version != "latest" and not _K8S_VERSION.match(cl.kubernetes_version):
             f.error("cluster.kubernetes_version: use 'latest' ou o formato vX.Y.Z (ex.: v1.34.1)")
-        if cl.public_api_endpoint and net.mode != "existing":
+        if cl.public_api_endpoint and "api" in cfg.created_roles():
             api = net.subnets.get("api")
             if api and not api.public:
                 f.error("cluster.public_api_endpoint: true exige network.subnets.api.public: true")
@@ -310,14 +360,23 @@ def validate_static(cfg: Config) -> Findings:
     return f
 
 
+def _validate_existing_subnets(f: Findings, cfg: Config) -> None:
+    for role, ocid in cfg.network.existing_subnets.items():
+        if role not in SUBNET_ROLES:
+            f.error(f"network.existing_subnets: papel desconhecido '{role}'")
+        _check_ocid(f, ocid, "subnet", f"network.existing_subnets.{role}")
+        if role in cfg.network.subnets and cfg.network.mode == "extend":
+            f.error(f"subnet '{role}' está em network.subnets e em network.existing_subnets; escolha um")
+
+
 def _validate_subnet_specs(f: Findings, cfg: Config) -> None:
     subnets = cfg.network.subnets
     for role in subnets:
         if role not in SUBNET_ROLES:
             f.error(f"network.subnets: papel desconhecido '{role}' (use {', '.join(SUBNET_ROLES)})")
-    for role in cfg.roles():
+    for role in cfg.created_roles():
         if role not in subnets:
-            f.error(f"network.subnets.{role}: obrigatória para CNI {cfg.cni}")
+            f.error(f"network.subnets.{role}: obrigatória para CNI {cfg.cni} (ou reaproveite em existing_subnets)")
     if "pods" in subnets and not cfg.is_native:
         f.warn("network.subnets.pods é ignorada com FLANNEL_OVERLAY (os pods usam a rede overlay)")
     for role, spec in subnets.items():
@@ -325,6 +384,8 @@ def _validate_subnet_specs(f: Findings, cfg: Config) -> None:
             f.error(f"network.subnets.{role}.cidr: CIDR inválido '{spec.cidr}'")
         if spec.dns_label and not _DNS_LABEL.match(spec.dns_label):
             f.error(f"network.subnets.{role}.dns_label: até 15 caracteres alfanuméricos minúsculos")
+        if spec.name is not None and not 1 <= len(spec.name) <= 255:
+            f.error(f"network.subnets.{role}.name: entre 1 e 255 caracteres")
     for role in ("workers", "pods"):
         if role in subnets and subnets[role].public:
             f.warn(f"network.subnets.{role} pública: recomenda-se subnet privada para {role}")

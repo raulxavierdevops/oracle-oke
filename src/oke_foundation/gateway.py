@@ -7,8 +7,9 @@ Snapshot.attrs per kind:
   vcn              cidr_blocks, dns_label
   service_gateway  service_ids
   route_table      rules: [(destination, destination_type, network_entity_id)]
+  security_list    rules: [SlKey]
   nsg              rules: [(RuleKey, rule_id)]
-  subnet           cidr_block, vcn_id, public, dns_label
+  subnet           cidr_block, vcn_id, public, dns_label, route_table_id, security_list_ids
   cluster          cni_type, kubernetes_version, vcn_id
   node_pool        size, cluster_id, kubernetes_version
 """
@@ -55,6 +56,18 @@ class CloudGateway(ABC):
     @abstractmethod
     def kubernetes_versions(self) -> List[str]: ...
 
+    # ---- listings used by the interactive wizard ------------------------
+    @abstractmethod
+    def list_compartments(self) -> List[Dict[str, str]]:
+        """Accessible ACTIVE compartments [{'name', 'id', 'path'}] (tenancy root excluded)."""
+
+    @abstractmethod
+    def list_vcns(self, compartment_id: str) -> List[Snapshot]: ...
+
+    @abstractmethod
+    def node_shapes(self) -> List[str]:
+        """Shapes supported by OKE node pools in the region."""
+
     @abstractmethod
     def node_images(self, kubernetes_version: str) -> List[Dict[str, str]]:
         """OKE node images [{'name', 'id'}] compatible with the version."""
@@ -69,7 +82,8 @@ class CloudGateway(ABC):
 
     @abstractmethod
     def update(self, kind: str, resource_id: str, attrs: Dict[str, Any]) -> None:
-        """Supported: route_table (rules), node_pool (size)."""
+        """Supported: route_table (rules), security_list (rules),
+        subnet (route_table_id, security_list_ids), node_pool (size)."""
 
     @abstractmethod
     def delete(self, kind: str, resource_id: str) -> None:

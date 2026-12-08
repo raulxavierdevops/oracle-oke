@@ -75,6 +75,8 @@ class OciGateway(CloudGateway):
                 "public": not s.prohibit_public_ip_on_vnic,
                 "dns_label": s.dns_label,
                 "availability_domain": s.availability_domain,
+                "route_table_id": s.route_table_id,
+                "security_list_ids": list(s.security_list_ids or []),
             },
         )
 
@@ -154,7 +156,7 @@ class OciGateway(CloudGateway):
                     out.append(self._snap("route_table", rt, {"rules": rules}))
             for sl in _list_all(self.vn.list_security_lists, comp, vcn_id=vcn_id):
                 if mine(sl):
-                    out.append(self._snap("security_list", sl))
+                    out.append(self._snap("security_list", sl, {"rules": sl_keys_from_sdk(sl)}))
             for nsg in _list_all(self.vn.list_network_security_groups, compartment_id=comp, vcn_id=vcn_id):
                 if mine(nsg):
                     out.append(self._snap("nsg", nsg, {"rules": self._nsg_rules(nsg.id)}))
@@ -188,6 +190,32 @@ class OciGateway(CloudGateway):
                         )
                     )
         return out
+
+    def list_compartments(self) -> List[Dict[str, str]]:
+        comps = _list_all(
+            self.identity.list_compartments,
+            self.tenancy_id,
+            compartment_id_in_subtree=True,
+            access_level="ACCESSIBLE",
+            lifecycle_state="ACTIVE",
+        )
+        by_id = {c.id: c for c in comps}
+
+        def path(c) -> str:
+            parts = [c.name]
+            parent = by_id.get(c.compartment_id)
+            while parent is not None:
+                parts.append(parent.name)
+                parent = by_id.get(parent.compartment_id)
+            return "/".join(reversed(parts))
+
+        return sorted(({"name": c.name, "id": c.id, "path": path(c)} for c in comps), key=lambda c: c["path"].lower())
+
+    def list_vcns(self, compartment_id: str) -> List[Snapshot]:
+        return [self._vcn_snap(v) for v in _list_all(self.vn.list_vcns, compartment_id) if v.lifecycle_state == "AVAILABLE"]
+
+    def node_shapes(self) -> List[str]:
+        return list(self.ce.get_node_pool_options("all", retry_strategy=_retry()).data.shapes or [])
 
     def kubernetes_versions(self) -> List[str]:
         return list(self.ce.get_cluster_options("all", retry_strategy=_retry()).data.kubernetes_versions or [])
@@ -230,8 +258,9 @@ class OciGateway(CloudGateway):
             d = core.CreateRouteTableDetails(vcn_id=a["vcn_id"], route_rules=_route_rules(a["rules"]), **common)
             return self.vn_ops.create_route_table_and_wait_for_state(d, **wait).data.id
         if kind == "security_list":
+            ingress, egress = sl_rules_to_sdk(a["rules"])
             d = core.CreateSecurityListDetails(
-                vcn_id=a["vcn_id"], ingress_security_rules=[], egress_security_rules=[], **common
+                vcn_id=a["vcn_id"], ingress_security_rules=ingress, egress_security_rules=egress, **common
             )
             return self.vn_ops.create_security_list_and_wait_for_state(d, **wait).data.id
         if kind == "nsg":
@@ -334,6 +363,23 @@ class OciGateway(CloudGateway):
             self.vn_ops.update_route_table_and_wait_for_state(
                 resource_id,
                 core.UpdateRouteTableDetails(route_rules=_route_rules(attrs["rules"])),
+                wait_for_states=["AVAILABLE"],
+                waiter_kwargs=NETWORK_WAIT,
+            )
+        elif kind == "security_list":
+            ingress, egress = sl_rules_to_sdk(attrs["rules"])
+            self.vn_ops.update_security_list_and_wait_for_state(
+                resource_id,
+                core.UpdateSecurityListDetails(ingress_security_rules=ingress, egress_security_rules=egress),
+                wait_for_states=["AVAILABLE"],
+                waiter_kwargs=NETWORK_WAIT,
+            )
+        elif kind == "subnet":
+            self.vn_ops.update_subnet_and_wait_for_state(
+                resource_id,
+                core.UpdateSubnetDetails(
+                    route_table_id=attrs["route_table_id"], security_list_ids=attrs["security_list_ids"]
+                ),
                 wait_for_states=["AVAILABLE"],
                 waiter_kwargs=NETWORK_WAIT,
             )
@@ -448,3 +494,64 @@ def rule_to_sdk(key: RuleKey, description: str):
     if protocol == ICMP and itype is not None:
         d.icmp_options = core.IcmpOptions(type=itype, code=icode)
     return d
+
+
+# ---------------------------------------------------------------------------
+# Security lists
+# ---------------------------------------------------------------------------
+def _range(lo, hi):
+    return core.PortRange(min=lo, max=hi) if lo is not None else None
+
+
+def sl_rules_to_sdk(rules) -> Tuple[list, list]:
+    ingress, egress = [], []
+    for key, desc in rules:
+        direction, protocol, peer_type, peer, dmin, dmax, smin, smax, itype, icode, stateless = key
+        opts = {}
+        if protocol in (TCP, UDP) and (dmin is not None or smin is not None):
+            cls = core.TcpOptions if protocol == TCP else core.UdpOptions
+            opts["tcp_options" if protocol == TCP else "udp_options"] = cls(
+                destination_port_range=_range(dmin, dmax), source_port_range=_range(smin, smax)
+            )
+        if protocol == ICMP and itype is not None:
+            opts["icmp_options"] = core.IcmpOptions(type=itype, code=icode)
+        if direction == INGRESS:
+            ingress.append(
+                core.IngressSecurityRule(
+                    source=peer, source_type=peer_type, protocol=protocol, is_stateless=stateless,
+                    description=desc, **opts
+                )
+            )
+        else:
+            egress.append(
+                core.EgressSecurityRule(
+                    destination=peer, destination_type=peer_type, protocol=protocol, is_stateless=stateless,
+                    description=desc, **opts
+                )
+            )
+    return ingress, egress
+
+
+def _sl_key(r, direction: str):
+    ingress = direction == INGRESS
+    opts = r.tcp_options or r.udp_options
+    dmin, dmax = _port_range(opts)
+    smin = smax = None
+    if opts is not None and opts.source_port_range is not None:
+        smin, smax = opts.source_port_range.min, opts.source_port_range.max
+    itype = r.icmp_options.type if r.icmp_options else None
+    icode = r.icmp_options.code if r.icmp_options else None
+    return (
+        direction,
+        r.protocol,
+        r.source_type if ingress else r.destination_type,
+        r.source if ingress else r.destination,
+        dmin, dmax, smin, smax, itype, icode,
+        bool(r.is_stateless),
+    )
+
+
+def sl_keys_from_sdk(sl) -> list:
+    keys = [_sl_key(r, INGRESS) for r in sl.ingress_security_rules or []]
+    keys += [_sl_key(r, "EGRESS") for r in sl.egress_security_rules or []]
+    return keys

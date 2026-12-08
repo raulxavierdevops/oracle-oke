@@ -142,3 +142,29 @@ def test_add_rules_batches_of_25(gw):
     key = ("EGRESS", "all", "CIDR_BLOCK", "0.0.0.0/0", None, None, None, None)
     gw.add_nsg_rules("nsg", [(key, "d")] * 30)
     assert gw.vn.add_network_security_group_security_rules.call_count == 2
+
+
+def test_security_list_roundtrip():
+    from oke_foundation import seclists as SL
+    from oke_foundation.config import AccessConfig
+
+    cidrs = {"api": "10.0.0.0/28", "lb": "10.0.1.0/24", "workers": "10.0.16.0/20", "pods": "10.0.64.0/18"}
+    for stateless in (False, True):
+        rules = SL.build(True, AccessConfig(), cidrs, "all-gru-services-in-oracle-services-network",
+                         stateless=stateless, roles=list(cidrs))
+        for role, role_rules in rules.items():
+            ingress, egress = G.sl_rules_to_sdk(role_rules)
+            assert all(isinstance(r, core.IngressSecurityRule) for r in ingress)
+            assert all(r.is_stateless is stateless for r in ingress + egress)
+            returned = core.SecurityList(ingress_security_rules=ingress, egress_security_rules=egress)
+            assert sorted(G.sl_keys_from_sdk(returned), key=str) == sorted((k for k, _ in role_rules), key=str), role
+
+
+def test_update_subnet_and_security_list(gw):
+    gw.update("subnet", "sn", {"route_table_id": "rt", "security_list_ids": ["sl"]})
+    details = gw.vn_ops.update_subnet_and_wait_for_state.call_args.args[1]
+    assert details.route_table_id == "rt" and details.security_list_ids == ["sl"]
+    key = ("EGRESS", "6", "CIDR_BLOCK", "10.0.0.0/28", 6443, 6443, None, None, None, None, False)
+    gw.update("security_list", "sl", {"rules": [(key, "d")]})
+    details = gw.vn_ops.update_security_list_and_wait_for_state.call_args.args[1]
+    assert details.egress_security_rules[0].tcp_options.destination_port_range.min == 6443

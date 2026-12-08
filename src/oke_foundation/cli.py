@@ -6,7 +6,6 @@ import json
 import os
 import sys
 import time
-from importlib import resources
 from typing import Callable, List, Optional
 
 from . import __version__, auth, discovery, executor
@@ -14,13 +13,14 @@ from . import config as C
 from . import desired as D
 from . import planner as P
 from . import render as out
+from .discovery import _version_tuple
 from .gateway import CloudGateway
 from .model import Findings, OkeFoundationError
 
 STATE_DIR = ".oke-foundation"
 EXIT_OK, EXIT_ERROR, EXIT_INVALID, EXIT_ABORTED, EXIT_CHANGES = 0, 1, 2, 3, 4
 
-GatewayFactory = Callable[[argparse.Namespace, C.Config], CloudGateway]
+GatewayFactory = Callable[[argparse.Namespace, str], CloudGateway]  # (args, region)
 
 
 def _log(msg: str) -> None:
@@ -31,10 +31,10 @@ def _quiet(_: str) -> None:
     pass
 
 
-def default_gateway(args: argparse.Namespace, cfg: C.Config) -> CloudGateway:
+def default_gateway(args: argparse.Namespace, region: str) -> CloudGateway:
     from .oci_gateway import OciGateway
 
-    oci_config, signer, tenancy = auth.build(args.auth, cfg.region, args.oci_config, args.profile)
+    oci_config, signer, tenancy = auth.build(args.auth, region, args.oci_config, args.profile)
     return OciGateway(oci_config, signer=signer, tenancy_id=tenancy)
 
 
@@ -96,7 +96,9 @@ def _write_state(cfg: C.Config, ids) -> str:
 
 # ---------------------------------------------------------------------------
 def cmd_init(args, _factory) -> int:
-    template = resources.files("oke_foundation").joinpath("templates/config.example.yaml").read_text("utf-8")
+    template_path = os.path.join(os.path.dirname(__file__), "templates", "config.example.yaml")
+    with open(template_path, encoding="utf-8") as fh:
+        template = fh.read()
     if args.output == "-":
         sys.stdout.write(template)
         return EXIT_OK
@@ -109,12 +111,72 @@ def cmd_init(args, _factory) -> int:
     return EXIT_OK
 
 
+def _region_for(args) -> str:
+    if getattr(args, "region", None):
+        return args.region
+    if os.path.exists(args.config):
+        return C.load(args.config).region
+    method = auth.detect_method() if args.auth == "auto" else args.auth
+    region = auth.default_region(method, args.oci_config, args.profile)
+    if not region:
+        raise OkeFoundationError("Informe a região com --region (ex.: --region sa-saopaulo-1)")
+    return region
+
+
+def cmd_versions(args, factory) -> int:
+    region = _region_for(args)
+    gw = factory(args, region)
+    versions = sorted(gw.kubernetes_versions(), key=_version_tuple, reverse=True)
+    print(f"Versões do Kubernetes disponíveis no OKE em {region}:")
+    for i, v in enumerate(versions):
+        print(f"  {v}{'  (mais recente)' if i == 0 else ''}")
+    return EXIT_OK
+
+
+def cmd_wizard(args, factory) -> int:
+    from .wizard import Prompter, Wizard, WizardAborted, render_yaml
+
+    method = auth.detect_method() if args.auth == "auto" else args.auth
+    region_default = auth.default_region(method, args.oci_config, args.profile)
+    prompter = Prompter()
+    print(out.c("oke-foundation: assistente de configuração", "bold"))
+    print("Enter aceita o valor recomendado entre colchetes. Ctrl+C cancela sem criar nada.")
+    try:
+        data = Wizard(prompter, lambda region: factory(args, region), region_default,
+                      auth.DESCRIPTION.get(method, method)).run()
+        cfg = C.from_dict(data)
+        findings = C.validate_static(cfg)
+        print()
+        _print_findings(findings)
+        path = prompter.ask("Salvar a configuração em", args.output)
+        if os.path.exists(path) and not prompter.confirm(f"{path} já existe. Sobrescrever?", False):
+            print("Cancelado; nada foi gravado.")
+            return EXIT_ABORTED
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(render_yaml(data))
+        print(f"\nConfiguração gravada em {path}.")
+        if not findings.ok:
+            print("Corrija os erros acima no arquivo e rode: oke-foundation plan -c " + path)
+            return EXIT_INVALID
+        print("Próximos passos (a qualquer momento):")
+        print(f"  oke-foundation plan  -c {path}")
+        print(f"  oke-foundation apply -c {path}")
+        if not prompter.confirm("\nVer o plano agora (a criação ainda pedirá confirmação)?", True):
+            return EXIT_OK
+    except (WizardAborted, KeyboardInterrupt):
+        print("\nAssistente cancelado; nada foi criado.")
+        return EXIT_ABORTED
+    args.config = path
+    args.auto_approve = False
+    return cmd_apply(args, factory)
+
+
 def cmd_validate(args, factory) -> int:
     cfg = _load(args)
     if args.offline:
         print("Configuração válida (validação estática; use sem --offline para validar contra a OCI).")
         return EXIT_OK
-    gw = factory(args, cfg)
+    gw = factory(args, cfg.region)
     inv = discovery.discover(cfg, gw, _log if args.verbose else _quiet)
     f = discovery.validate_online(cfg, inv)
     _print_findings(f)
@@ -126,7 +188,7 @@ def cmd_validate(args, factory) -> int:
 
 def cmd_plan(args, factory) -> int:
     cfg = _load(args)
-    gw = factory(args, cfg)
+    gw = factory(args, cfg.region)
     _, plan = _prepare(args, cfg, gw, _log if args.verbose else _quiet)
     _print_findings(plan.findings)
     if args.json:
@@ -142,7 +204,7 @@ def cmd_plan(args, factory) -> int:
 
 def cmd_apply(args, factory) -> int:
     cfg = _load(args)
-    gw = factory(args, cfg)
+    gw = factory(args, cfg.region)
     inv, plan = _prepare(args, cfg, gw, _log if args.verbose else _quiet)
     _print_findings(plan.findings)
     print(out.plan(plan, cfg, verbose=args.verbose))
@@ -176,7 +238,7 @@ def cmd_apply(args, factory) -> int:
 
 def cmd_destroy(args, factory) -> int:
     cfg = _load(args)
-    gw = factory(args, cfg)
+    gw = factory(args, cfg.region)
     inv = discovery.discover(cfg, gw, _log if args.verbose else _quiet)
     for dup in inv.duplicates:
         print(out.c("  AVISO ", "yellow") + f"duplicado também será removido: {dup}", file=sys.stderr)
@@ -207,7 +269,7 @@ def cmd_destroy(args, factory) -> int:
 
 def cmd_output(args, factory) -> int:
     cfg = _load(args)
-    gw = factory(args, cfg)
+    gw = factory(args, cfg.region)
     inv = discovery.discover(cfg, gw, _quiet)
     ids = {addr: s.id for addr, s in inv.managed.items()}
     if args.json:
@@ -241,7 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--auth", choices=auth.METHODS, default=os.environ.get("OKEF_AUTH", "auto"),
                         help="método de autenticação OCI (padrão: auto = Cloud Shell ou API key)")
     common.add_argument("--profile", default=os.environ.get("OCI_CLI_PROFILE", "DEFAULT"), help="perfil do ~/.oci/config")
-    common.add_argument("--oci-config", default=os.environ.get("OCI_CLI_CONFIG_FILE", "~/.oci/config"),
+    common.add_argument("--oci-config", default=auth.default_config_file(),
                         help="caminho do arquivo de configuração do OCI CLI")
     common.add_argument("-v", "--verbose", action="store_true", help="mostra etapas e regras de NSG")
     common.add_argument("--no-color", action="store_true", help="desativa cores")
@@ -258,6 +320,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="sobrescreve o arquivo se existir")
     p.add_argument("--no-color", action="store_true", help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_init)
+
+    p = sub.add_parser("wizard", parents=[common], help="assistente passo a passo que gera a configuração")
+    p.add_argument("-o", "--output", default="oke-foundation.yaml", help="arquivo de configuração a gerar")
+    p.set_defaults(func=cmd_wizard)
+
+    p = sub.add_parser("versions", parents=[common], help="lista as versões do Kubernetes disponíveis na região")
+    p.add_argument("--region", help="região (padrão: a do arquivo -c, do Cloud Shell ou do perfil do CLI)")
+    p.set_defaults(func=cmd_versions)
 
     p = sub.add_parser("validate", parents=[common], help="valida a configuração (e, por padrão, contra a OCI)")
     p.add_argument("--offline", action="store_true", help="apenas validação estática, sem acessar a OCI")

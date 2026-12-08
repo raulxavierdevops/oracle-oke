@@ -1,5 +1,7 @@
 # =============================================================================
-# oke-foundation: configuração de exemplo
+# oke-foundation: referência de todas as opções
+#
+# Prefere responder perguntas? Use o assistente: oke-foundation wizard
 #
 #   oke-foundation validate -c oke-foundation.yaml
 #   oke-foundation plan     -c oke-foundation.yaml
@@ -23,22 +25,30 @@ cni: OCI_VCN_IP_NATIVE
 
 network:
   # create   = cria VCN, gateways, route tables, NSGs e subnets
-  # extend   = usa uma VCN existente (vcn_ocid) e cria subnets, route tables e NSGs
-  # existing = usa subnets prontas (existing_subnets) e cria apenas os NSGs
+  # extend   = usa uma VCN existente (vcn_ocid); cria as subnets que faltarem e
+  #            reaproveita as listadas em existing_subnets (por papel)
+  # existing = usa somente subnets prontas (existing_subnets) e cria os NSGs
   mode: create
   vcn_cidrs: ["10.0.0.0/16"]
+  # vcn_name: minha-vcn                                 # mode: create (padrão: <deployment>-vcn)
   # vcn_ocid: ocid1.vcn.oc1.sa-saopaulo-1.xxxx           # mode: extend
   # create_missing_gateways: false                      # mode: extend
-  # existing_subnets:                                   # mode: existing
-  #   api: ocid1.subnet.oc1.sa-saopaulo-1.xxxx
-  #   workers: ocid1.subnet.oc1.sa-saopaulo-1.xxxx
+  # existing_subnets:                                   # mode: extend (parcial) ou existing (todas)
   #   lb: ocid1.subnet.oc1.sa-saopaulo-1.xxxx
-  #   pods: ocid1.subnet.oc1.sa-saopaulo-1.xxxx         # somente OCI_VCN_IP_NATIVE
+  # Papéis: api (endpoint da API), workers (nodes), pods (só VCN-Native), lb (load balancers).
+  # public: true = subnet pública. name e dns_label são opcionais.
   subnets:
-    api:     { cidr: 10.0.0.0/28 }                 # endpoint da API Kubernetes
-    lb:      { cidr: 10.0.1.0/24, public: true }   # load balancers
-    workers: { cidr: 10.0.16.0/20 }                # nodes
-    pods:    { cidr: 10.0.64.0/18 }                # somente OCI_VCN_IP_NATIVE
+    api:     { cidr: 10.0.0.0/28 }
+    lb:      { cidr: 10.0.1.0/24, public: true }
+    workers: { cidr: 10.0.16.0/20, name: dev-oke-sn-workers }
+    pods:    { cidr: 10.0.64.0/18 }
+
+security:
+  nsgs: true                       # NSGs por papel (recomendado)
+  # none      = Security Lists das subnets criadas ficam vazias (regras só nos NSGs)
+  # stateful  = Security Lists com as mesmas regras, com rastreamento de conexão
+  # stateless = idem, sem rastreamento (regras de retorno geradas automaticamente)
+  security_lists: none
 
 access:
   api_allowed_cidrs: []            # CIDRs externos à VCN com acesso à API (ex.: VPN, bastion)
@@ -49,7 +59,7 @@ access:
 
 cluster:
   enabled: true                    # false = apenas a fundação de rede
-  kubernetes_version: latest       # ou vX.Y.Z
+  kubernetes_version: latest       # ou vX.Y.Z; veja as disponíveis: oke-foundation versions
   type: BASIC_CLUSTER              # ENHANCED_CLUSTER é cobrado por cluster
   public_api_endpoint: false
   services_cidr: 10.96.0.0/16

@@ -105,6 +105,11 @@ def _describe(r: Resource) -> List[str]:
         return [f"{a['cidr_block']} ({'pública' if a['public'] else 'privada'})"]
     if r.kind == "route_table":
         return [f"{len(a['rules'])} rota(s)"]
+    if r.kind == "security_list":
+        if not a["rules"]:
+            return ["vazia (regras nos NSGs)"]
+        stateless = any(k[-1] for k, _ in a["rules"])
+        return [f"{len(a['rules'])} regra(s) {'stateless' if stateless else 'stateful'}"]
     if r.kind == "nsg":
         return [f"{len(a['rules'])} regra(s)"]
     if r.kind == "cluster":
@@ -130,12 +135,28 @@ def _diff(r: Resource, snap: Snapshot, resolve, findings: Findings) -> List[str]
         have = {tuple(k) for k, _ in s.get("rules", [])}
         if want != have:
             return [f"regras: +{len(want - have)} -{len(have - want)}"]
+    elif r.kind == "security_list":
+        want = {k for k, _ in a["rules"]}
+        have = {tuple(k) for k in s.get("rules", [])}
+        if want != have:
+            return [f"regras: +{len(want - have)} -{len(have - want)}"]
     elif r.kind == "subnet":
         if a["cidr_block"] != s.get("cidr_block"):
             findings.error(
                 f"{r.address}: o CIDR mudou de {s.get('cidr_block')} para {a['cidr_block']}. "
                 "CIDR de subnet não é alterado por esta ferramenta"
             )
+        if a["public"] != s.get("public"):
+            findings.error(
+                f"{r.address}: a visibilidade (pública/privada) não pode ser alterada numa subnet existente"
+            )
+        changes = []
+        if resolve(a["route_table_id"]) != s.get("route_table_id"):
+            changes.append("route table")
+        if sorted(resolve(x) for x in a["security_list_ids"]) != sorted(s.get("security_list_ids", [])):
+            changes.append("security lists")
+        if changes:
+            return [f"associação: {', '.join(changes)}"]
     elif r.kind == "vcn":
         if sorted(a["cidr_blocks"]) != sorted(s.get("cidr_blocks", [])):
             findings.warn(f"{r.address}: CIDRs da VCN diferem da configuração; alteração não suportada, ignorada")

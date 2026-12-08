@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import re
-from typing import List
+from typing import Dict, List
 
 from . import config as C
 from . import rules as R
+from . import seclists as SL
 from .discovery import resolve_kubernetes_version, select_image
 from .model import Inventory, Ref, Resource
 
@@ -28,10 +29,18 @@ def default_subnet_dns_label(role: str) -> str:
     return _dns(f"oke{role}")
 
 
+def role_cidrs(cfg: C.Config, inv: Inventory) -> Dict[str, str]:
+    """CIDR of every subnet role (created or reused)."""
+    out = {r: inv.existing_subnets[r].attrs["cidr_block"] for r in cfg.reused_roles() if r in inv.existing_subnets}
+    out.update({r: cfg.network.subnets[r].cidr for r in cfg.created_roles()})
+    return out
+
+
 def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
     net = cfg.network
+    sec = cfg.security
     comp = cfg.network_compartment
-    roles = cfg.roles()
+    created = cfg.created_roles()
     out: List[Resource] = []
 
     def name(suffix: str) -> str:
@@ -45,7 +54,7 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
             Resource(
                 "vcn",
                 "main",
-                name("vcn"),
+                net.vcn_name or name("vcn"),
                 {
                     "compartment_id": comp,
                     "cidr_blocks": list(net.vcn_cidrs),
@@ -58,80 +67,86 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
         out.append(Resource("vcn", "main", inv.vcn.name, managed=False, id=inv.vcn.id))
         dns_enabled = bool(inv.vcn.attrs.get("dns_label"))
 
-    # ---- Gateways, route tables, security list, subnets ------------------
-    if net.mode in ("create", "extend"):
-        specs = {r: net.subnets[r] for r in roles}
-        has_public = any(s.public for s in specs.values())
-        has_private = any(not s.public for s in specs.values())
-        egress = cfg.access.workers_internet_egress
-        needed = {"internet_gateway": has_public, "nat_gateway": egress and has_private, "service_gateway": has_private}
+    # ---- Gateways and route tables (only for subnets created here) ---------
+    specs = {r: net.subnets[r] for r in created}
+    has_public = any(s.public for s in specs.values())
+    has_private = any(not s.public for s in specs.values())
+    egress = cfg.access.workers_internet_egress
+    needed = {"internet_gateway": has_public, "nat_gateway": egress and has_private, "service_gateway": has_private}
 
-        for kind, key in GATEWAYS:
-            if not needed[kind]:
-                continue
-            existing = inv.gateways.get(kind) if net.mode == "extend" else None
-            if existing:
-                out.append(Resource(kind, key, existing.name, managed=False, id=existing.id))
-                continue
-            attrs = {"compartment_id": comp, "vcn_id": vcn}
-            if kind == "service_gateway":
-                attrs["service_id"] = inv.osn["id"]
-            out.append(Resource(kind, key, name(key), attrs))
+    for kind, key in GATEWAYS:
+        if not needed[kind]:
+            continue
+        existing = inv.gateways.get(kind) if net.mode == "extend" else None
+        if existing:
+            out.append(Resource(kind, key, existing.name, managed=False, id=existing.id))
+            continue
+        attrs = {"compartment_id": comp, "vcn_id": vcn}
+        if kind == "service_gateway":
+            attrs["service_id"] = inv.osn["id"]
+        out.append(Resource(kind, key, name(key), attrs))
 
-        if has_public:
+    if has_public:
+        out.append(
+            Resource(
+                "route_table",
+                "public",
+                name("rt-public"),
+                {
+                    "compartment_id": comp,
+                    "vcn_id": vcn,
+                    "rules": [_route(ANYWHERE, "CIDR_BLOCK", Ref("internet_gateway", "igw"), "Internet")],
+                },
+            )
+        )
+    if has_private:
+        routes = []
+        if egress:
+            routes.append(_route(ANYWHERE, "CIDR_BLOCK", Ref("nat_gateway", "nat"), "Internet via NAT"))
+        routes.append(
+            _route(inv.osn["cidr_block"], "SERVICE_CIDR_BLOCK", Ref("service_gateway", "sgw"), "Oracle Services Network")
+        )
+        out.append(
+            Resource("route_table", "private", name("rt-private"), {"compartment_id": comp, "vcn_id": vcn, "rules": routes})
+        )
+
+    # ---- Security lists ---------------------------------------------------
+    # Created subnets never inherit the VCN default list (it allows SSH from
+    # 0.0.0.0/0): they get either per-role lists or an empty list.
+    sl_for = {}
+    if created and sec.security_lists != "none":
+        per_role = SL.build(
+            cfg.is_native,
+            cfg.access,
+            role_cidrs(cfg, inv),
+            inv.osn["cidr_block"],
+            stateless=sec.security_lists == "stateless",
+            roles=created,
+        )
+        for role, rules in per_role.items():
             out.append(
                 Resource(
-                    "route_table",
-                    "public",
-                    name("rt-public"),
-                    {
-                        "compartment_id": comp,
-                        "vcn_id": vcn,
-                        "rules": [_route(ANYWHERE, "CIDR_BLOCK", Ref("internet_gateway", "igw"), "Internet")],
-                    },
+                    "security_list",
+                    role,
+                    name(f"sl-{role}"),
+                    {"compartment_id": comp, "vcn_id": vcn, "rules": rules},
                 )
             )
-        if has_private:
-            routes = []
-            if egress:
-                routes.append(_route(ANYWHERE, "CIDR_BLOCK", Ref("nat_gateway", "nat"), "Internet via NAT"))
-            routes.append(
-                _route(
-                    inv.osn["cidr_block"],
-                    "SERVICE_CIDR_BLOCK",
-                    Ref("service_gateway", "sgw"),
-                    "Oracle Services Network",
-                )
-            )
-            out.append(
-                Resource(
-                    "route_table",
-                    "private",
-                    name("rt-private"),
-                    {"compartment_id": comp, "vcn_id": vcn, "rules": routes},
-                )
-            )
-
-        # Empty security list: subnets must not inherit the VCN default list
-        # (which allows SSH from 0.0.0.0/0). All traffic rules live in NSGs.
-        out.append(Resource("security_list", "empty", name("sl-empty"), {"compartment_id": comp, "vcn_id": vcn}))
+            sl_for[role] = Ref("security_list", role)
+    elif created:
+        out.append(Resource("security_list", "empty", name("sl-empty"), {"compartment_id": comp, "vcn_id": vcn, "rules": []}))
+        sl_for = {role: Ref("security_list", "empty") for role in created}
 
     # ---- NSGs -------------------------------------------------------------
-    create_nsgs = net.mode != "existing" or net.create_nsgs
-    if create_nsgs:
+    if sec.nsgs:
         for key, rule_list in R.build(cfg.is_native, cfg.access).items():
             out.append(
-                Resource(
-                    "nsg",
-                    key,
-                    name(f"nsg-{key}"),
-                    {"compartment_id": comp, "vcn_id": vcn, "rules": rule_list},
-                )
+                Resource("nsg", key, name(f"nsg-{key}"), {"compartment_id": comp, "vcn_id": vcn, "rules": rule_list})
             )
 
     # ---- Subnets ---------------------------------------------------------
-    for role in roles:
-        if net.mode == "existing":
+    for role in cfg.roles():
+        if role not in created:
             snap = inv.existing_subnets[role]
             out.append(Resource("subnet", role, snap.name, managed=False, id=snap.id))
             continue
@@ -140,7 +155,7 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
             Resource(
                 "subnet",
                 role,
-                name(f"sn-{role}"),
+                spec.name or name(f"sn-{role}"),
                 {
                     "compartment_id": comp,
                     "vcn_id": vcn,
@@ -148,7 +163,7 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
                     "dns_label": (spec.dns_label or default_subnet_dns_label(role)) if dns_enabled else None,
                     "public": spec.public,
                     "route_table_id": Ref("route_table", "public" if spec.public else "private"),
-                    "security_list_ids": [Ref("security_list", "empty")],
+                    "security_list_ids": [sl_for[role]],
                 },
             )
         )
@@ -159,7 +174,7 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
 
     cl = cfg.cluster
     version = resolve_kubernetes_version(cfg, inv)
-    nsg = (lambda key: [Ref("nsg", key)]) if create_nsgs else (lambda key: [])
+    nsg = (lambda key: [Ref("nsg", key)]) if sec.nsgs else (lambda key: [])
     out.append(
         Resource(
             "cluster",

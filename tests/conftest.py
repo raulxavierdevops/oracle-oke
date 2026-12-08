@@ -50,7 +50,7 @@ def run(tmp_path, monkeypatch, capsys):
     def _run(cfg, gateway, *args):
         path = tmp_path / "cfg.yaml"
         path.write_text(yaml.safe_dump(cfg))
-        code = cli.main([args[0], "-c", str(path), "--no-color", *args[1:]], gateway_factory=lambda a, c: gateway)
+        code = cli.main([args[0], "-c", str(path), "--no-color", *args[1:]], gateway_factory=lambda a, r: gateway)
         captured = capsys.readouterr()
         return code, captured.out, captured.err
 
