@@ -178,6 +178,19 @@ kubectl get nodes
 
   O comando pede o nome da implantação para confirmar. Remove **apenas** o que a ferramenta criou: VCNs, gateways e subnets reaproveitados não são tocados. Antes, apague os Services `LoadBalancer` e os PVCs no Kubernetes, porque os load balancers e volumes criados pelo cluster impedem a remoção das subnets.
 
+## Dados sensíveis
+
+A ferramenta não grava credenciais: usa a sessão do Cloud Shell ou do OCI CLI. Mesmo assim, dois tipos de arquivo identificam a sua tenancy e **não devem ir para um repositório Git**:
+
+| Arquivo | Conteúdo |
+| --- | --- |
+| `oke-foundation.yaml` (ou o nome que você escolher) | OCIDs de compartments, VCNs e subnets; CIDRs liberados; chave SSH **pública** |
+| `.oke-foundation/<implantação>.json` | OCIDs de todos os recursos criados |
+
+Esses arquivos são gravados com permissão só para o seu usuário (600). Se forem gravados dentro de um repositório Git sem estar no `.gitignore`, a ferramenta avisa. O `.gitignore` deste repositório já ignora esses arquivos, chaves (`*.pem`, `id_rsa*`, `.oci/`) e kubeconfig.
+
+A chave privada SSH gerada pelo assistente fica só em `~/.ssh/id_rsa`, no Cloud Shell, sem senha. Não a copie para repositórios nem a compartilhe.
+
 ## Problemas comuns
 
 | Mensagem | Causa | Solução |

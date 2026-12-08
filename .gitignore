@@ -1,10 +1,35 @@
+# Python / build
 __pycache__/
+*.py[cod]
 *.egg-info/
-.venv/
 .pytest_cache/
 build/
 dist/
-# Registro local das implantações (contém OCIDs)
+.venv/
+venv/
+okef/
+
+# Configurações reais e registros locais: contêm OCIDs da tenancy.
+# Os exemplos versionados ficam em examples/ e no template do pacote.
+oke-foundation*.yaml
+oke-foundation*.yml
+/*.yaml
+/*.yml
 .oke-foundation/
-# Configurações reais costumam conter OCIDs do cliente
-oke-foundation.yaml
+
+# Credenciais e chaves (nunca versionar)
+.oci/
+*.pem
+*.key
+*.p12
+id_rsa*
+id_ecdsa*
+id_ed25519*
+.env
+.env.*
+kubeconfig*
+*.kubeconfig
+.kube/
+
+# Sistema
+.DS_Store

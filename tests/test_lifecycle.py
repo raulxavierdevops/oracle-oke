@@ -371,3 +371,40 @@ def test_node_pool_max_pods_change_is_blocked(run, base, gw):
     base["node_pools"]["general"]["max_pods_per_node"] = 60
     code, _, err = run(base, gw, "plan")
     assert code == 2 and "max_pods_per_node" in err and "novo node pool" in err
+
+
+def test_state_and_config_files_are_private(run, base, gw, tmp_path):
+    import os
+    import stat
+
+    from oke_foundation import cli
+
+    run(base, gw, "apply", "--auto-approve")
+    state = tmp_path / ".oke-foundation" / "test-oke.json"
+    assert stat.S_IMODE(os.stat(state).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(tmp_path / ".oke-foundation").st_mode) == 0o700
+
+    out = tmp_path / "nova.yaml"
+    out.write_text("antigo")
+    os.chmod(out, 0o644)
+    assert cli.main(["init", "-o", str(out), "--force"]) == 0
+    assert stat.S_IMODE(os.stat(out).st_mode) == 0o600
+
+
+def test_warns_when_config_would_be_committed(tmp_path, capsys):
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from oke_foundation import cli
+
+    if not shutil.which("git"):
+        pytest.skip("git não instalado")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    cli.main(["init", "-o", str(tmp_path / "prod.yml")])
+    assert "não é ignorado pelo .gitignore" in capsys.readouterr().err
+
+    (tmp_path / ".gitignore").write_text("*.yml\n")
+    cli.main(["init", "-o", str(tmp_path / "hml.yml")])
+    assert "não é ignorado" not in capsys.readouterr().err

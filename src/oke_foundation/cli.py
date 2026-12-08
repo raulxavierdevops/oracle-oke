@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 from typing import Callable, List, Optional
@@ -77,11 +78,41 @@ def _state_path(cfg: C.Config) -> str:
     return os.path.join(STATE_DIR, f"{cfg.deployment}.json")
 
 
+def write_private(path: str, text: str) -> None:
+    """Write a file readable only by its owner (configs and records hold the tenancy's OCIDs)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.chmod(path, 0o600)  # also when the file already existed with wider permissions
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def warn_if_trackable(path: str) -> None:
+    """Warn when a file with OCIDs sits in a Git work tree without being ignored."""
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        inside = subprocess.run(["git", "-C", folder, "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, text=True, check=False)
+        if inside.returncode != 0 or inside.stdout.strip() != "true":
+            return
+        ignored = subprocess.run(["git", "-C", folder, "check-ignore", "-q", os.path.abspath(path)],
+                                 capture_output=True, check=False)
+    except OSError:  # git not installed
+        return
+    if ignored.returncode == 1:
+        print(
+            out.c("  AVISO ", "yellow")
+            + f"{path} está num repositório Git e não é ignorado pelo .gitignore. Ele contém OCIDs da sua "
+            "tenancy: não faça commit dele (adicione-o ao .gitignore ou grave fora do repositório).",
+            file=sys.stderr,
+        )
+
+
 def _write_state(cfg: C.Config, ids) -> str:
-    os.makedirs(STATE_DIR, exist_ok=True)
+    os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
     path = _state_path(cfg)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(
+    write_private(
+        path,
+        json.dumps(
             {
                 "deployment": cfg.deployment,
                 "region": cfg.region,
@@ -89,9 +120,10 @@ def _write_state(cfg: C.Config, ids) -> str:
                 "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "resources": dict(sorted(ids.items())),
             },
-            fh,
             indent=2,
-        )
+        ),
+    )
+    warn_if_trackable(path)
     return path
 
 
@@ -106,8 +138,8 @@ def cmd_init(args, _factory) -> int:
     if os.path.exists(args.output) and not args.force:
         print(f"{args.output} já existe (use --force para sobrescrever)", file=sys.stderr)
         return EXIT_ERROR
-    with open(args.output, "w", encoding="utf-8") as fh:
-        fh.write(template)
+    write_private(args.output, template)
+    warn_if_trackable(args.output)
     print(f"Configuração de exemplo gravada em {args.output}. Edite-a e rode: oke-foundation plan -c {args.output}")
     return EXIT_OK
 
@@ -153,9 +185,9 @@ def cmd_wizard(args, factory) -> int:
         if os.path.exists(path) and not prompter.confirm(f"{path} já existe. Sobrescrever?", False):
             print("Cancelado; nada foi gravado.")
             return EXIT_ABORTED
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(render_yaml(data))
+        write_private(path, render_yaml(data))
         print(f"\nConfiguração gravada em {path}.")
+        warn_if_trackable(path)
         if not findings.ok:
             print("Corrija os erros acima no arquivo e rode: oke-foundation plan -c " + path)
             return EXIT_INVALID

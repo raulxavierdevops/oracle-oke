@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
 
+# O workflow só lê o código: o token do GitHub não recebe permissão de escrita.
+permissions:
+  contents: read
+
 jobs:
   pytest:
     runs-on: ubuntu-22.04
