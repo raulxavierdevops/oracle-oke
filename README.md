@@ -86,7 +86,3 @@ pytest
 ```
 
 Os testes não acessam a OCI: o fluxo completo roda contra uma OCI simulada em memória (`tests/fake_gateway.py`).
-
-## Créditos
-
-Inspirado em [wuilber002/oci-oke-net-to-custom-cluster](https://github.com/wuilber002/oci-oke-net-to-custom-cluster). Este projeto é uma reimplementação independente, sem reaproveitamento de código.

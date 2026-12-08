@@ -1,4 +1,4 @@
-# Cenário 4: complementar uma VCN existente (comportamento do script original),
+# Cenário 4: complementar uma VCN existente,
 # criando subnets, route tables e NSGs. Gateways existentes são reutilizados.
 deployment: hml-oke
 instance_id: h3e00004

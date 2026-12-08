@@ -13,8 +13,6 @@ CLI em Python, sobre o OCI SDK, para qualquer tenancy, compartment ou região, q
 
 Fora do escopo atual: virtual node pools, upgrade de versão do Kubernetes, add-ons, bastion e policies IAM.
 
-Inspiração: [wuilber002/oci-oke-net-to-custom-cluster](https://github.com/wuilber002/oci-oke-net-to-custom-cluster). O código é novo, escrito a partir da documentação Oracle, sem reaproveitar trechos do original (seção 12).
-
 ## 2. Decisão de motor: Python + OCI SDK
 
 Escolhido para priorizar uma CLI própria, sem dependência de Terraform. As garantias que o Terraform daria (estado, `plan`, idempotência, remoção ordenada) são implementadas pela própria ferramenta (seção 6).
@@ -26,7 +24,7 @@ Dois eixos independentes: **`network.mode`** × **`cluster.enabled`**.
 | `network.mode` | O que faz | Removido no `destroy` |
 | --- | --- | --- |
 | `create` | Cria VCN, IGW, NAT, SGW, route tables, security list vazia, NSGs e subnets | Tudo |
-| `extend` | Usa uma VCN existente e reutiliza seus gateways. Cria as subnets, route tables e NSGs necessários (equivale ao script original). Papéis listados em `existing_subnets` reaproveitam subnets da VCN; os demais são criados. Com `create_missing_gateways: true`, cria os gateways ausentes | Só o que criou |
+| `extend` | Usa uma VCN existente e reutiliza seus gateways. Cria as subnets, route tables e NSGs necessários Papéis listados em `existing_subnets` reaproveitam subnets da VCN; os demais são criados. Com `create_missing_gateways: true`, cria os gateways ausentes | Só o que criou |
 | `existing` | Usa somente subnets prontas (todos os papéis) e cria os NSGs (desligável com `security.nsgs: false`) | Só os NSGs |
 
 | Cenário | Exemplo |
@@ -55,7 +53,7 @@ oke-foundation destroy  -c oke-foundation.yaml # pede o nome da implantação
 
 - **Autenticação sem credenciais próprias:** `--auth auto` (padrão) usa a sessão do ambiente. O Cloud Shell é reconhecido por `OCI_CLI_CLOUD_SHELL` ou `OCI_CLI_AUTH=instance_obo_user`; instance principal, resource principal e session token, por `OCI_CLI_AUTH`; nos demais casos, o perfil do `~/.oci/config`. A região padrão vem de `OCI_REGION`/`OCI_CLI_REGION` ou do perfil. O arquivo de configuração nunca contém credenciais.
 - **Assistente (`wizard`):** 9 passos (ambiente, nome, compartment, CNI, rede, segurança, acesso, cluster, node pool). Cada passo tem um padrão recomendado (Enter), a escolha de um recurso existente pela lista (filtrável por texto, ou colando o OCID) e a opção de definir o próprio valor, com validação imediata. Ele lista as versões do Kubernetes da região e sugere blocos CIDR livres (`netcalc.suggest_layout`): o layout legível /28, /24, /20, /18 numa /16, reduzido proporcionalmente em VCNs pequenas ou ocupadas. Ao final, grava o YAML e oferece plan e apply.
-- **Automação:** `apply --auto-approve`, `plan --json` e `plan --detailed-exitcode` (código 4 quando há mudanças). Não há prompt interativo obrigatório, ao contrário do aviso de isenção do script original.
+- **Automação:** `apply --auto-approve`, `plan --json` e `plan --detailed-exitcode` (código 4 quando há mudanças). Não há prompt interativo obrigatório.
 - **Códigos de saída:** 0 sucesso, 1 erro de execução/OCI, 2 configuração inválida, 3 cancelado, 4 plano com mudanças.
 
 ## 5. Estrutura do código
@@ -154,13 +152,13 @@ Regras definidas em [`rules.py`](../src/oke_foundation/rules.py), entre NSGs e n
 
 Os NSGs são associados ao endpoint da API (`api`), aos nodes (`workers`) e aos pods (`pods`). O NSG `lb` é aplicado por Service com a anotação `oci.oraclecloud.com/oci-network-security-groups` (o comando `output` mostra o valor).
 
-Defaults restritivos, em relação ao script original:
+Defaults restritivos:
 
-| Item | Original | Agora |
-| --- | --- | --- |
-| SSH nos workers | `0.0.0.0/0:22` | Sem regra. `0.0.0.0/0` é recusado |
-| API 6443 | `0.0.0.0/0` | Só os nodes e os CIDRs de `api_allowed_cidrs` (o assistente sugere a VCN quando o endpoint é privado). `0.0.0.0/0` exige `allow_public_api_from_anywhere: true` |
-| Security list padrão da VCN | Herdada | Substituída por lista vazia ou pela lista do papel |
+| Item | Padrão |
+| --- | --- |
+| SSH nos workers | Sem regra. `0.0.0.0/0` é recusado |
+| API 6443 | Só os nodes e os CIDRs de `api_allowed_cidrs` (o assistente sugere a VCN quando o endpoint é privado). `0.0.0.0/0` exige `allow_public_api_from_anywhere: true` |
+| Security list padrão da VCN | Substituída por lista vazia ou pela lista do papel |
 
 ### 8.2 Security Lists (opcionais)
 
@@ -207,7 +205,7 @@ pytest
 
 ## 12. Licenciamento
 
-O código é original e não copia o script de referência (GPL-3.0), portanto não herda essa licença. **Falta escolher a licença do repositório.** Sugestão: Apache-2.0 ou UPL-1.0.
+**Falta escolher a licença do repositório.** Sugestão: Apache-2.0 ou UPL-1.0.
 
 ## 13. Roadmap
 
