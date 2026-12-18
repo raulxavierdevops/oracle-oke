@@ -6,11 +6,12 @@ O `oke-foundation` usa a **sessão já autenticada** do ambiente. No **OCI Cloud
 
 ## 1. Pré-requisitos
 
-Confira estes quatro itens antes de começar. Eles evitam os erros mais comuns.
+Confira estes itens antes de começar. Eles evitam os erros mais comuns.
 
 | Item | Como conferir | Se faltar |
 | --- | --- | --- |
 | Permissões | administrador da tenancy, ou as políticas abaixo | peça ao administrador |
+| Policy de serviço do OKE | Identity → Policies, no compartment raiz: regra `Allow service OKE to manage all-resources in tenancy` | um administrador cria (uma vez por tenancy) |
 | Limites de serviço | Console → Governança → **Limites, cotas e uso**, ou o comando abaixo | Pay As You Go ou pedido de aumento; veja a tabela |
 | Ambiente Python ativo | o prompt mostra `(okef)` | `source ~/okef/bin/activate` (a cada sessão nova do Cloud Shell) |
 | Chave SSH (opcional) | não é requisito: só se você liberar SSH nos nodes | o assistente gera em `~/.oke-foundation/auth/<implantação>/` |
@@ -28,6 +29,14 @@ Allow group <grupo> to manage virtual-network-family in compartment <compartment
 Allow group <grupo> to manage cluster-family in compartment <compartment>
 Allow group <grupo> to manage instance-family in compartment <compartment>
 ```
+
+Além das permissões do seu grupo, a **tenancy** precisa, uma única vez, da *policy de serviço do OKE*, que autoriza o próprio serviço a ler os dados da tenancy. Ela é criada automaticamente na primeira vez que alguém usa o OKE pelo Console; numa tenancy nova, um administrador cria no **compartment raiz** (Identity → Policies), por exemplo com o nome `oke-service`:
+
+```
+Allow service OKE to manage all-resources in tenancy
+```
+
+Sem ela, a OCI responde `Unable to retrieve required tenancy details - please ensure OKE service policy is set up correctly`.
 
 As duas linhas de `inspect` sobre limites servem para a ferramenta conferir os limites antes de criar. Sem elas, o plano só avisa que não conseguiu verificar. Administradores da tenancy já têm todas essas permissões. As políticas oficiais e as variações (por exemplo, rede e cluster em compartments diferentes) estão em [Policy Configuration for Cluster Creation and Deployment](https://docs.oracle.com/en-us/iaas/Content/ContEng/Concepts/contengpolicyconfig.htm).
 
@@ -217,6 +226,7 @@ A chave privada SSH gerada pelo assistente fica só em `~/.oke-foundation/auth/<
 | `Directory './oracle-oke' is not installable` | a pasta não tem o código (por exemplo, o branch clonado ainda não tem o projeto) | confira se existe `~/oracle-oke/pyproject.toml` |
 | `No module named 'yaml'` ou `Defaulting to user installation` | o ambiente `okef` não está ativo | `source ~/okef/bin/activate` e reinstale com `pip install ./oracle-oke` |
 | `404 NotAuthorizedOrNotFound` ao listar compartments | falta permissão para listar compartments | cole o OCID do compartment quando o assistente pedir |
+| `Unable to retrieve required tenancy details - please ensure OKE service policy is set up correctly` | falta a policy de serviço do OKE na tenancy | crie a policy `Allow service OKE to manage all-resources in tenancy` no compartment raiz (veja Permissões) |
 | `Limite da conta insuficiente para NAT Gateway` | limite zerado (Free Tier) | veja a seção de limites |
 | `Out of host capacity` ao criar o node pool | sem capacidade A1 disponível na região naquele momento | rode `apply` de novo mais tarde; ele continua de onde parou |
 

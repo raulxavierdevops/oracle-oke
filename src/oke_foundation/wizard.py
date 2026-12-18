@@ -16,7 +16,7 @@ import yaml
 from . import config as C
 from . import keys, limits, netcalc
 from .discovery import _version_tuple
-from .gateway import CloudGateway
+from .gateway import CloudGateway, oci_error_hint
 from .model import Snapshot
 
 TOTAL_STEPS = 9
@@ -504,7 +504,15 @@ class Wizard:
         p.info("Os padrões são o mínimo funcional (1 node, 1 OCPU, 8 GB); ajuste conforme a carga.")
         name = p.ask("Nome do node pool", f"{self.cfg['cluster']['name']}-np1",
                      validate=lambda n: None if len(n) <= 255 else "Até 255 caracteres")
-        available = set(self.gw.node_shapes())
+        try:
+            available = set(self.gw.node_shapes())
+        except Exception as exc:  # noqa: BLE001 - the list is a convenience: carry on and save the YAML
+            p.info(f"Não foi possível listar os shapes do OKE ({_first_line(exc)}).")
+            hint = oci_error_hint(getattr(exc, "code", "") or "", str(getattr(exc, "message", exc)))
+            if hint:
+                p.info(f"Como resolver: {hint}")
+            p.info("O assistente continua; o plan vai falhar até isso ser resolvido.")
+            available = set()
         options = [(f"{s}: {d}", s) for s, d in RECOMMENDED_SHAPES if not available or s in available]
         options.append(("Outro (digitar)", None))
         shape = p.choose("Shape dos nodes:", options) or p.ask(

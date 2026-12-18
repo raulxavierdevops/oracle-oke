@@ -15,7 +15,7 @@ from . import desired as D
 from . import planner as P
 from . import render as out
 from .discovery import _version_tuple
-from .gateway import CloudGateway
+from .gateway import CloudGateway, oci_error_hint
 from .model import Findings, OkeFoundationError
 
 STATE_DIR = ".oke-foundation"
@@ -432,6 +432,9 @@ def main(argv: Optional[List[str]] = None, gateway_factory: GatewayFactory = def
         message = getattr(exc, "message", None)
         if status is not None and message is not None:  # oci.exceptions.ServiceError
             print(out.c("Erro da OCI ", "red") + f"({status} {getattr(exc, 'code', '')}): {message}", file=sys.stderr)
+            hint = oci_error_hint(getattr(exc, "code", ""), message)
+            if hint:
+                print(out.c("Como resolver: ", "yellow") + hint, file=sys.stderr)
             return EXIT_ERROR
         raise
 

@@ -107,3 +107,22 @@ class CloudGateway(ABC):
 
     def describe_target(self) -> Optional[str]:
         return None
+
+
+OKE_SERVICE_POLICY = "Allow service OKE to manage all-resources in tenancy"
+
+
+def oci_error_hint(code: str, message: str) -> Optional[str]:
+    """What to do about well-known OCI errors (None when there is no specific advice)."""
+    text = f"{code} {message}".lower()
+    if "oke service policy" in text or "required tenancy details" in text:
+        return (
+            "a tenancy não tem a policy de serviço do OKE. Um administrador cria, no compartment raiz "
+            f"(Identity → Policies), a policy com a regra: {OKE_SERVICE_POLICY}. "
+            "Ela é criada automaticamente na primeira vez que alguém usa o OKE pelo Console."
+        )
+    if "limitexceeded" in text:
+        return "um limite de serviço da conta foi atingido; veja Governança → Limites, cotas e uso."
+    if "notauthorizedornotfound" in text:
+        return "o usuário não tem permissão para essa operação, ou o recurso não existe; confira as policies IAM."
+    return None

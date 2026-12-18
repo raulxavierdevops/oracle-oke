@@ -218,3 +218,40 @@ def test_ssh_key_generated_in_auth_folder(gw, tmp_path, monkeypatch, capsys):
     assert "oke-foundation-oke-dev" in cfg.node_pools["np1"].ssh_public_key
     assert C.validate_static(cfg).errors == []
 
+
+
+OKE_POLICY_ERROR = (400, "RelatedResourceNotAuthorizedOrNotFound", {},
+                    "Unable to retrieve required tenancy details - please ensure OKE service policy is set up correctly.")
+
+
+def test_missing_oke_service_policy_in_wizard(gw, tmp_path, monkeypatch, capsys):
+    import oci
+
+    def fail():
+        raise oci.exceptions.ServiceError(*OKE_POLICY_ERROR)
+
+    monkeypatch.setattr(gw, "node_shapes", fail)
+    code, out, data = run_wizard(gw, DEFAULTS_NEW_VCN + ["n"], tmp_path, monkeypatch, capsys)
+    assert code == 0, "o assistente continua e grava o YAML"
+    assert "Allow service OKE to manage all-resources in tenancy" in out
+    assert data["node_pools"]["np1"]["shape"] == "VM.Standard.E5.Flex"
+
+
+def test_missing_oke_service_policy_in_plan(run, base, gw, monkeypatch):
+    import oci
+
+    def fail(_version):
+        raise oci.exceptions.ServiceError(*OKE_POLICY_ERROR)
+
+    monkeypatch.setattr(gw, "node_images", fail)
+    code, _, err = run(base, gw, "plan")
+    assert code == 1
+    assert "Como resolver:" in err and "Allow service OKE to manage all-resources in tenancy" in err
+
+
+def test_error_hints():
+    from oke_foundation.gateway import oci_error_hint
+
+    assert "Limites" in oci_error_hint("LimitExceeded", "NAT gateway limit per VCN reached")
+    assert "policies IAM" in oci_error_hint("NotAuthorizedOrNotFound", "Authorization failed")
+    assert oci_error_hint("InternalServerError", "boom") is None
