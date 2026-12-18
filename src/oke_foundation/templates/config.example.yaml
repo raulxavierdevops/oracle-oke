@@ -81,6 +81,7 @@ node_pools:
     availability_domains: []       # vazio = todos os ADs da região; aceita 1, 2, 3
     max_pods_per_node: 31          # somente OCI_VCN_IP_NATIVE
     labels: { pool: general }
+    disable_legacy_imds: true      # padrão: só IMDSv2 nos nodes (IMDSv1 desativado)
 
 freeform_tags:
   project: oke-foundation

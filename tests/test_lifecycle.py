@@ -408,3 +408,21 @@ def test_warns_when_config_would_be_committed(tmp_path, capsys):
     (tmp_path / ".gitignore").write_text("*.yml\n")
     cli.main(["init", "-o", str(tmp_path / "hml.yml")])
     assert "não é ignorado" not in capsys.readouterr().err
+
+
+def test_imdsv1_disabled_by_default_and_reconciled(run, base, gw):
+    run(base, gw, "apply", "--auto-approve")
+    pool = gw.by_key("node_pool.general")
+    assert pool["attrs"]["disable_legacy_imds"] is True
+
+    # node pool antigo, criado com IMDSv1 ativo: o plano corrige com troca gradual dos nodes
+    pool["attrs"]["disable_legacy_imds"] = False
+    _, plan = plan_json(run, base, gw)
+    action = next(a for a in plan["actions"] if a["address"] == "node_pool.general")
+    assert action["changes"][0] == "IMDSv1: desativar (somente IMDSv2)"
+    assert any("substituídos gradualmente" in c for c in action["changes"])
+    code, _, err = run(base, gw, "apply", "--auto-approve")
+    assert code == 0, err
+    assert gw.by_key("node_pool.general")["attrs"]["disable_legacy_imds"] is True
+    _, plan = plan_json(run, base, gw)
+    assert ops(plan)["node_pool.general"] == "noop"

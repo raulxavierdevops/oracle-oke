@@ -96,7 +96,7 @@ Consequências:
 - **Reexecução:** a descoberta encontra os recursos pelas tags e o plano mostra `=` (sem alteração). Nada é duplicado.
 - **Retomada após falha:** cada recurso é marcado ao ser criado. Se a execução parar no meio, o próximo `apply` reaproveita o que já existe e continua.
 - **Correção de drift:** regras de NSG e rotas alteradas manualmente são detectadas e restauradas. O `size` e o nome (`name`) dos node pools são reconciliados sem recriar o pool.
-- **Mudanças em node pools:** `shape`, `ocpus`/`memory_gbs`, `image_ocid`, `boot_volume_gbs`, `labels`, `availability_domains` e `ssh_public_key` são aplicados no mesmo pool com *node cycling* (`maximum_surge=1`, `maximum_unavailable=0`): um node novo entra antes de cada node antigo sair. A imagem em uso só muda quando `image_ocid` é definido ou quando o shape muda (por exemplo, x86 → ARM exige outra imagem). `size` e `name` sozinhos não substituem nodes. `max_pods_per_node` não é alterável no OKE: o plano falha e sugere criar outro node pool.
+- **Mudanças em node pools:** `shape`, `ocpus`/`memory_gbs`, `image_ocid`, `boot_volume_gbs`, `labels`, `availability_domains`, `ssh_public_key` e `disable_legacy_imds` são aplicados no mesmo pool com *node cycling* (`maximum_surge=1`, `maximum_unavailable=0`): um node novo entra antes de cada node antigo sair. A imagem em uso só muda quando `image_ocid` é definido ou quando o shape muda (por exemplo, x86 → ARM exige outra imagem). `size` e `name` sozinhos não substituem nodes. `max_pods_per_node` não é alterável no OKE: o plano falha e sugere criar outro node pool.
 - **Remoção de órfãos:** um recurso gerenciado que deixa de ser necessário é removido no `apply`. Exemplos: o NAT quando `workers_internet_egress: false`, ou um node pool retirado da configuração. Quando o plano remove algo, o `apply` lista as remoções em vermelho e pede o nome da implantação, em vez de `sim`. Com `--auto-approve`, a execução é recusada (código 2) sem `--allow-delete`.
 - **Mudanças bloqueadas:** CIDR de subnet e **CNI do cluster** (imutável no OKE). O plano falha com uma explicação, em vez de recriar o recurso.
 - **`destroy`:** remove apenas recursos com a tag da implantação, na ordem inversa de dependência (node pools → cluster → subnets → NSGs → route tables → gateways → VCN). Antes, esvazia as regras dos NSGs, porque um NSG referenciado por outro não pode ser removido. Recursos descobertos (VCN, gateways e subnets pré-existentes) nunca entram na lista.
@@ -159,6 +159,7 @@ Defaults restritivos:
 | SSH nos workers | Sem regra. `0.0.0.0/0` é recusado |
 | API 6443 | Só os nodes e os CIDRs de `api_allowed_cidrs` (o assistente sugere a VCN quando o endpoint é privado). `0.0.0.0/0` exige `allow_public_api_from_anywhere: true` |
 | Security list padrão da VCN | Substituída por lista vazia ou pela lista do papel |
+| Metadados da instância (IMDS) nos nodes | Só IMDSv2: o node pool é criado com `areLegacyImdsEndpointsDisabled: "true"` nos metadados, o que desativa os endpoints legados (IMDSv1). Para reativar, `disable_legacy_imds: false` no node pool |
 
 ### 8.2 Security Lists (opcionais)
 

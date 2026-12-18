@@ -169,6 +169,7 @@ kubectl get nodes
 - **Alterar:** edite o `oke-foundation.yaml` (por exemplo, `size` ou `name` do node pool, CIDRs de acesso ou `security_lists`) e rode `plan` e depois `apply`. Só a diferença é aplicada.
   - Shape, OCPU, memória, disco, imagem, labels, ADs e chave SSH do node pool também são aplicados: os nodes são substituídos um a um, com um node extra durante a troca. O plano avisa com "nodes substituídos gradualmente".
   - Se o plano **remover** algo, o `apply` pede o nome da implantação para confirmar. Em automação, `--auto-approve` só remove com `--allow-delete`.
+  - Os nodes são criados só com IMDSv2 (o IMDSv1, endpoint legado de metadados, fica desativado). Node pools criados antes dessa opção aparecem no plano com "IMDSv1: desativar" e são corrigidos com a troca gradual dos nodes.
   - Não altere nem apague o `instance_id`: é ele que identifica os recursos desta configuração. Outra configuração com o mesmo nome de implantação é bloqueada no `plan`.
 - **Remover:**
 

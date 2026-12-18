@@ -251,3 +251,48 @@ def test_limit_definitions_skip_deprecated(gw, monkeypatch):
     ]
     monkeypatch.setattr(G, "_list_all", lambda fn, *a, **k: defs)
     assert gw.limit_definitions("vcn") == {"vcn-count": {"scope": "REGION", "availability": True}}
+
+
+def test_node_pool_disables_imdsv1_by_default(gw):
+    gw.create("node_pool", "np", dict(POOL_ATTRS, cni_type="FLANNEL_OVERLAY"), {})
+    d = gw.ce_ops.create_node_pool_and_wait_for_state.call_args.args[0]
+    assert d.node_metadata == {"areLegacyImdsEndpointsDisabled": "true"}
+
+    gw.create("node_pool", "np", dict(POOL_ATTRS, cni_type="FLANNEL_OVERLAY", disable_legacy_imds=False), {})
+    d = gw.ce_ops.create_node_pool_and_wait_for_state.call_args.args[0]
+    assert d.node_metadata is None
+
+
+def test_imds_metadata_keeps_other_keys():
+    assert G.imds_metadata({"user_data": "x"}, True) == {"user_data": "x", "areLegacyImdsEndpointsDisabled": "true"}
+    assert G.imds_metadata({"user_data": "x", "areLegacyImdsEndpointsDisabled": "true"}, False) == {"user_data": "x"}
+
+
+def test_node_pool_update_sends_imds_metadata():
+    d = G.node_pool_update_details(
+        dict(
+            name="p", size=1, cycle=True, shape="VM.Standard.E5.Flex", ocpus=1, memory_gbs=8,
+            image_id="i", boot_volume_gbs=None, labels={}, ssh_public_key=None,
+            placement=[{"availability_domain": "AD-1", "subnet_id": "s"}],
+            node_metadata={"user_data": "x"}, disable_legacy_imds=True,
+        )
+    )
+    assert d.node_metadata == {"user_data": "x", "areLegacyImdsEndpointsDisabled": "true"}
+
+
+def test_find_managed_reads_full_node_pool_for_metadata(gw):
+    tags = {"okef-deployment": "d", "okef-instance": "i", "okef-key": "node_pool.np1"}
+    cluster = SimpleNamespace(id="cl", freeform_tags=tags | {"okef-key": "cluster.main"}, compartment_id="c",
+                              name="d", cluster_pod_network_options=[], kubernetes_version="v1", vcn_id="v",
+                              lifecycle_state="ACTIVE")
+    summary = SimpleNamespace(id="np", freeform_tags=tags, lifecycle_state="ACTIVE")
+    full = ce.NodePool(
+        id="np", name="d-np1", compartment_id="c", freeform_tags=tags, kubernetes_version="v1",
+        node_shape="VM.Standard.E5.Flex", node_metadata={"areLegacyImdsEndpointsDisabled": "true"},
+    )
+    gw.ce.get_node_pool.return_value = SimpleNamespace(data=full)
+    with mock.patch.object(G, "_list_all", side_effect=lambda fn, *a, **k: [cluster] if fn is gw.ce.list_clusters else
+                           ([summary] if fn is gw.ce.list_node_pools else [])):
+        snaps = gw.find_managed("d", "c", "c", [])
+    pool = next(s for s in snaps if s.kind == "node_pool")
+    assert pool.attrs["node_metadata"] == {"areLegacyImdsEndpointsDisabled": "true"}

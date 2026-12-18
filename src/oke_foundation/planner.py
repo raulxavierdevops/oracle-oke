@@ -212,6 +212,10 @@ def _node_pool_changes(a: dict, s: dict) -> List[str]:
         changes.append("labels")
     if (a.get("ssh_public_key") or "").strip() != (s.get("ssh_public_key") or "").strip():
         changes.append("chave SSH")
+    if "node_metadata" in s:
+        legacy_off = (s["node_metadata"] or {}).get("areLegacyImdsEndpointsDisabled") == "true"
+        if a.get("disable_legacy_imds", True) != legacy_off:
+            changes.append("IMDSv1: " + ("desativar (somente IMDSv2)" if a.get("disable_legacy_imds", True) else "reativar"))
     want_ads = sorted(p["availability_domain"] for p in a["placement"])
     if s.get("ads") is not None and want_ads != sorted(s["ads"]):
         changes.append(f"ADs: {len(s['ads'])} -> {len(want_ads)}")

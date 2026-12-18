@@ -103,6 +103,8 @@ class NodePoolConfig:
     image_ocid: Optional[str] = None
     labels: Dict[str, str] = field(default_factory=dict)
     ssh_public_key: Optional[str] = None
+    # IMDSv2 only: turns off the legacy (v1) instance metadata endpoints on the nodes
+    disable_legacy_imds: bool = True
 
 
 @dataclass

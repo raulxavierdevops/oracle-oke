@@ -216,6 +216,7 @@ def build(cfg: C.Config, inv: Inventory) -> List[Resource]:
             "boot_volume_gbs": pool.boot_volume_gbs,
             "labels": dict(pool.labels),
             "ssh_public_key": pool.ssh_public_key,
+            "disable_legacy_imds": pool.disable_legacy_imds,
         }
         if cfg.is_native:
             attrs.update(

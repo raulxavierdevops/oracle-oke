@@ -205,7 +205,9 @@ class OciGateway(CloudGateway):
             )
             for np in _list_all(self.ce.list_node_pools, cluster_compartment, cluster_id=c.id):
                 if mine(np):
-                    out.append(self._snap("node_pool", np, node_pool_attrs(np, c.id)))
+                    # The summary has no node_metadata (IMDS setting): read the full node pool.
+                    full = self.ce.get_node_pool(np.id, retry_strategy=_retry()).data
+                    out.append(self._snap("node_pool", full, node_pool_attrs(full, c.id)))
         return out
 
     def list_compartments(self) -> List[Dict[str, str]]:
@@ -366,6 +368,7 @@ class OciGateway(CloudGateway):
                 freeform_tags=tags,
             ),
             initial_node_labels=[ce.KeyValue(key=k, value=v) for k, v in a["labels"].items()] or None,
+            node_metadata=imds_metadata({}, a.get("disable_legacy_imds", True)) or None,
             ssh_public_key=a["ssh_public_key"],
             freeform_tags=tags,
         )
@@ -504,7 +507,20 @@ def node_pool_attrs(np, cluster_id: str) -> Dict[str, Any]:
         "ads": sorted(p.availability_domain for p in ((ncd.placement_configs if ncd else None) or [])),
         "ssh_public_key": np.ssh_public_key,
         "max_pods_per_node": getattr(pod_net, "max_pods_per_node", None),
+        "node_metadata": dict(getattr(np, "node_metadata", None) or {}),
     }
+
+
+IMDS_KEY = "areLegacyImdsEndpointsDisabled"
+
+
+def imds_metadata(current: Dict[str, str], disable_legacy: bool) -> Dict[str, str]:
+    """Node metadata with the legacy IMDS endpoints (IMDSv1) turned off or back on.
+    Other keys already on the node pool are kept."""
+    out = {k: v for k, v in (current or {}).items() if k != IMDS_KEY}
+    if disable_legacy:
+        out[IMDS_KEY] = "true"
+    return out
 
 
 def node_pool_update_details(a: Dict[str, Any]) -> "ce.UpdateNodePoolDetails":
@@ -526,6 +542,7 @@ def node_pool_update_details(a: Dict[str, Any]) -> "ce.UpdateNodePoolDetails":
         ),
         initial_node_labels=[ce.KeyValue(key=k, value=v) for k, v in (a.get("labels") or {}).items()],
         ssh_public_key=a.get("ssh_public_key") or "",
+        node_metadata=imds_metadata(a.get("node_metadata") or {}, a.get("disable_legacy_imds", True)),
         node_config_details=ce.UpdateNodePoolNodeConfigDetails(
             size=a["size"],
             placement_configs=[

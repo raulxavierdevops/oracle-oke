@@ -113,3 +113,4 @@ def _node_pool_update_attrs(attrs: Dict[str, Any], action) -> None:
         attrs["image_id"] = snap["image_id"]
     if not attrs.get("boot_volume_gbs"):
         attrs["boot_volume_gbs"] = snap.get("boot_volume_gbs")
+    attrs["node_metadata"] = dict(snap.get("node_metadata") or {})  # keys we don't manage are kept

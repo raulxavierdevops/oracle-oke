@@ -6,7 +6,7 @@ CLI em Python para criar a **fundação de rede do OKE** (Oracle Container Engin
 - **Assistente passo a passo** (`oke-foundation wizard`): lista compartments, VCNs, subnets e **versões do Kubernetes**, sugere nomes e blocos CIDR, e em cada etapa você aceita o recomendado, escolhe um recurso existente ou define o seu.
 - **Fundação flexível:** criar tudo, complementar uma VCN existente ou reaproveitar subnets prontas, papel por papel.
 - **Público ou privado** por subnet e para o endpoint da API.
-- **Segurança:** NSGs (padrão), Security Lists **stateful** ou **stateless**, ou ambos. Defaults restritivos: sem SSH, API fechada para a internet e sem a security list padrão da VCN.
+- **Segurança:** NSGs (padrão), Security Lists **stateful** ou **stateless**, ou ambos. Defaults restritivos: sem SSH, API fechada para a internet, sem a security list padrão da VCN e nodes só com IMDSv2 (IMDSv1 desativado).
 - `plan` antes de qualquer mudança. Reexecução **idempotente**, retomada após falha e correção de drift. O `destroy` remove **somente** o que a ferramenta criou.
 
 > **Aviso.** Ferramenta não oficial, sem suporte da Oracle. Teste em ambiente de homologação antes de usar em produção.

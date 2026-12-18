@@ -77,6 +77,9 @@ class FakeGateway(CloudGateway):
             ]
         if o["kind"] == "node_pool":
             attrs["ads"] = sorted(p["availability_domain"] for p in o["attrs"]["placement"])
+            attrs["node_metadata"] = (
+                {"areLegacyImdsEndpointsDisabled": "true"} if o["attrs"].get("disable_legacy_imds", True) else {}
+            )
         return Snapshot(o["kind"], oid, o["name"], attrs, dict(o["tags"]), o["compartment"])
 
     # ---- discovery ------------------------------------------------------
@@ -181,7 +184,8 @@ class FakeGateway(CloudGateway):
             obj["name"] = attrs.get("name") or obj["name"]
             self.cycled = getattr(self, "cycled", 0) + bool(attrs.get("cycle"))
             if attrs.get("cycle"):
-                for k in ("shape", "ocpus", "memory_gbs", "image_id", "boot_volume_gbs", "labels", "ssh_public_key", "placement"):
+                for k in ("shape", "ocpus", "memory_gbs", "image_id", "boot_volume_gbs", "labels", "ssh_public_key",
+                          "placement", "disable_legacy_imds"):
                     obj["attrs"][k] = attrs[k]
         else:
             raise OkeFoundationError(f"update não suportado: {kind}")
