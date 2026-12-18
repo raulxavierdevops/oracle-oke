@@ -5,6 +5,7 @@ import os
 import sys
 from typing import Dict, List, Optional
 
+from . import keys
 from . import planner as P
 from .config import Config
 from .model import Findings, Snapshot
@@ -82,6 +83,15 @@ def outputs(cfg: Config, ids: Dict[str, str], cluster_public: Optional[bool] = N
             f"  oci ce cluster create-kubeconfig --cluster-id {cluster_id} --region {cfg.region} \\",
             f"    --file $HOME/.kube/config --token-version 2.0.0 --kube-endpoint {endpoint}",
         ]
+    ssh = []
+    for pool in cfg.node_pools.values():
+        private = keys.private_key_for(pool.ssh_public_key_file) if pool.ssh_public_key_file else None
+        if private and private not in ssh:
+            ssh.append(private)
+    if ssh and cluster_id:
+        lines += ["", "Acesso SSH aos nodes (de dentro da VCN: rede privada do Cloud Shell ou bastion):"]
+        lines += [f"  ssh -i {private} {keys.NODE_USER}@<IP privado do node>" for private in ssh]
+        lines.append("  IPs dos nodes: kubectl get nodes -o wide")
     lb_nsg = ids.get("nsg.lb")
     if lb_nsg:
         lines += [

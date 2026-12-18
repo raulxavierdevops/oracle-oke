@@ -73,6 +73,8 @@ src/oke_foundation/
 ├── gateway.py       # interface de acesso à nuvem
 ├── oci_gateway.py   # implementação com OCI SDK (waiters, work requests, paginação, retry)
 ├── auth.py          # métodos de autenticação
+├── keys.py          # chaves SSH por implantação em ~/.oke-foundation/auth/<implantação>/
+├── limits.py        # pré-verificação dos limites de serviço da conta
 └── render.py        # saída em texto
 tests/               # pytest; fake_gateway.py simula a OCI em memória
 ```

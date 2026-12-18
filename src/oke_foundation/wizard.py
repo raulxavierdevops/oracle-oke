@@ -8,15 +8,13 @@ from __future__ import annotations
 import ipaddress
 import os
 import re
-import shutil
-import subprocess
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import yaml
 
 from . import config as C
-from . import limits, netcalc
+from . import keys, limits, netcalc
 from .discovery import _version_tuple
 from .gateway import CloudGateway
 from .model import Snapshot
@@ -439,13 +437,13 @@ class Wizard:
         access["workers_internet_egress"] = p.confirm(
             "Permitir saída dos nodes para a internet via NAT (registries públicos como Docker Hub)?", egress_default
         )
-        self._ssh_key = None
+        self._ssh_key_file = None
         p.info("SSH nos nodes é opcional: o cluster é administrado com kubectl. Os nodes ficam numa subnet")
         p.info("privada, então o acesso SSH vem de dentro da VCN (rede privada do Cloud Shell ou bastion).")
         if p.confirm("Liberar SSH nos worker nodes?", False):
             cidrs = p.ask("CIDRs com acesso SSH (de dentro da VCN)", self._vcn_cidr_hint(), validate=_validate_ssh_cidrs)
             access["worker_ssh_allowed_cidrs"] = _cidr_list(cidrs)
-            self._ssh_key = self._ask_ssh_key()
+            self._ssh_key_file = self._ask_ssh_key()
         self.cfg["access"] = access
 
     def _vcn_cidr_hint(self) -> Optional[str]:
@@ -454,19 +452,19 @@ class Wizard:
         return ", ".join(cidrs) if cidrs else None
 
     def _ask_ssh_key(self) -> str:
+        """Path of the public key; by default the deployment's own pair in the auth folder."""
         p = self.p
-        default = DEFAULT_SSH_KEY + ".pub"
-        if not os.path.isfile(os.path.expanduser(default)):
-            p.info(f"Nenhuma chave encontrada em {default}.")
-            if p.confirm(f"Gerar uma chave SSH nova neste ambiente ({DEFAULT_SSH_KEY})?", True):
-                error = generate_ssh_key(DEFAULT_SSH_KEY)
+        private, public = keys.key_paths(self.cfg["deployment"])
+        if not os.path.isfile(os.path.expanduser(public)):
+            p.info(f"Cada implantação tem a sua chave, guardada fora do repositório em {keys.auth_dir(self.cfg['deployment'])}/.")
+            if p.confirm(f"Gerar a chave SSH desta implantação ({private})?", True):
+                error = keys.generate(self.cfg["deployment"])
                 if error:
                     p.info(f"Não foi possível gerar a chave: {error}")
                 else:
-                    p.info(f"Chave gerada. A chave privada fica em {DEFAULT_SSH_KEY}; não a compartilhe.")
-        path = p.ask("Arquivo da chave pública SSH", default, validate=_validate_key_file)
-        with open(os.path.expanduser(path), encoding="utf-8") as fh:
-            return fh.read().strip()
+                    p.info(f"Chave gerada. Só a chave pública ({public}) vai para os nodes.")
+                    p.info(f"A chave privada ({private}) fica só aqui: não a compartilhe e guarde uma cópia segura.")
+        return p.ask("Arquivo da chave pública SSH", public, validate=_validate_key_file)
 
     # ---- 8 ------------------------------------------------------------
     def step_cluster(self) -> None:
@@ -523,8 +521,8 @@ class Wizard:
         if self.cfg["cni"] == C.CNI_NATIVE:
             pool["max_pods_per_node"] = int(p.ask("Máximo de pods por node (1-110)", "31",
                                                   validate=lambda n: None if n.isdigit() and 1 <= int(n) <= 110 else "Entre 1 e 110"))
-        if self._ssh_key:
-            pool["ssh_public_key"] = self._ssh_key
+        if self._ssh_key_file:
+            pool["ssh_public_key_file"] = self._ssh_key_file
         self.cfg["node_pools"] = {"np1": pool}
 
 
@@ -549,32 +547,8 @@ def _validate_ssh_cidrs(text: str) -> Optional[str]:
     return None
 
 
-DEFAULT_SSH_KEY = "~/.ssh/id_rsa"
-
-
-def generate_ssh_key(private_path: str) -> Optional[str]:
-    """Run ssh-keygen (RSA 4096, no passphrase). Returns an error message or None."""
-    full = os.path.expanduser(private_path)
-    if os.path.exists(full):
-        return f"{private_path} já existe"
-    if not shutil.which("ssh-keygen"):
-        return "ssh-keygen não está instalado"
-    os.makedirs(os.path.dirname(full), mode=0o700, exist_ok=True)
-    result = subprocess.run(
-        ["ssh-keygen", "-q", "-t", "rsa", "-b", "4096", "-N", "", "-f", full],
-        capture_output=True, text=True, check=False,
-    )
-    return None if result.returncode == 0 else (result.stderr.strip() or "ssh-keygen falhou")
-
-
 def _validate_key_file(path: str) -> Optional[str]:
-    full = os.path.expanduser(path)
-    if not os.path.isfile(full):
-        return f"Arquivo não encontrado: {path}"
-    with open(full, encoding="utf-8") as fh:
-        if not fh.read().startswith(("ssh-", "ecdsa-")):
-            return "Não parece uma chave pública OpenSSH"
-    return None
+    return keys.read_public_key(path)[1]
 
 
 def _positive(text: str) -> Optional[str]:

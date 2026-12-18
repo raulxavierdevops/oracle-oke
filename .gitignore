@@ -17,7 +17,9 @@ oke-foundation*.yml
 /*.yml
 .oke-foundation/
 
-# Credenciais e chaves (nunca versionar)
+# Credenciais e chaves (nunca versionar). As chaves SSH ficam em ~/.oke-foundation/auth/,
+# fora do repositório; auth/ cobre uma cópia feita aqui por engano.
+auth/
 .oci/
 *.pem
 *.key

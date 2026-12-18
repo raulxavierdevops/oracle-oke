@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Union
 
 import yaml
 
-from . import netcalc
+from . import keys, netcalc
 from .model import ConfigError, Findings
 
 CNI_FLANNEL = "FLANNEL_OVERLAY"
@@ -103,6 +103,8 @@ class NodePoolConfig:
     image_ocid: Optional[str] = None
     labels: Dict[str, str] = field(default_factory=dict)
     ssh_public_key: Optional[str] = None
+    # Alternative to ssh_public_key: a .pub file, e.g. ~/.oke-foundation/auth/<deployment>/id_rsa.pub
+    ssh_public_key_file: Optional[str] = None
     # IMDSv2 only: turns off the legacy (v1) instance metadata endpoints on the nodes
     disable_legacy_imds: bool = True
 
@@ -206,6 +208,9 @@ def from_dict(data: Dict[str, Any]) -> Config:
     if data.get("instance_id") is not None:
         data = dict(data, instance_id=str(data["instance_id"]))
     cfg = _build(Config, data, "")
+    for pool in cfg.node_pools.values():
+        if pool.ssh_public_key_file and not pool.ssh_public_key:
+            pool.ssh_public_key, _ = keys.read_public_key(pool.ssh_public_key_file)  # errors: validate_static
     net = cfg.network
     if net.mode in ("create", "extend") and not net.subnets and not net.existing_subnets:
         cfg.network.subnets = default_subnets(cfg.network.vcn_cidrs[0] if cfg.network.mode == "create" else None)
@@ -428,6 +433,12 @@ def _validate_pool(f: Findings, cfg: Config, name: str, pool: NodePoolConfig) ->
     if pool.boot_volume_gbs is not None and pool.boot_volume_gbs < 50:
         f.error(f"{label}.boot_volume_gbs: mínimo de 50 GB")
     _check_ocid(f, pool.image_ocid, "image", f"{label}.image_ocid")
+    if pool.ssh_public_key_file:
+        key, error = keys.read_public_key(pool.ssh_public_key_file)
+        if error:
+            f.error(f"{label}.ssh_public_key_file: {error}")
+        elif pool.ssh_public_key and pool.ssh_public_key.strip() != key:
+            f.error(f"{label}: use ssh_public_key ou ssh_public_key_file, não os dois")
     if pool.ssh_public_key and not pool.ssh_public_key.startswith(("ssh-", "ecdsa-")):
         f.error(f"{label}.ssh_public_key: informe o conteúdo da chave pública (ssh-rsa/ssh-ed25519 ...)")
     if pool.ssh_public_key and not cfg.access.worker_ssh_allowed_cidrs:

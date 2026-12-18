@@ -82,6 +82,8 @@ node_pools:
     max_pods_per_node: 31          # somente OCI_VCN_IP_NATIVE
     labels: { pool: general }
     disable_legacy_imds: true      # padrão: só IMDSv2 nos nodes (IMDSv1 desativado)
+    # SSH (opcional; exige access.worker_ssh_allowed_cidrs). Chave por implantação, fora do repositório:
+    # ssh_public_key_file: ~/.oke-foundation/auth/dev-oke/id_rsa.pub
 
 freeform_tags:
   project: oke-foundation

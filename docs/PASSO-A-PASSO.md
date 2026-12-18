@@ -13,7 +13,7 @@ Confira estes quatro itens antes de começar. Eles evitam os erros mais comuns.
 | Permissões | administrador da tenancy, ou as políticas abaixo | peça ao administrador |
 | Limites de serviço | Console → Governança → **Limites, cotas e uso**, ou o comando abaixo | Pay As You Go ou pedido de aumento; veja a tabela |
 | Ambiente Python ativo | o prompt mostra `(okef)` | `source ~/okef/bin/activate` (a cada sessão nova do Cloud Shell) |
-| Chave SSH (opcional) | `ls ~/.ssh/id_rsa.pub` no Cloud Shell | o assistente oferece gerar; só é necessária se você liberar SSH nos nodes |
+| Chave SSH (opcional) | não é requisito: só se você liberar SSH nos nodes | o assistente gera em `~/.oke-foundation/auth/<implantação>/` |
 
 ### Permissões
 
@@ -48,13 +48,30 @@ Migrar para Pay As You Go mantém os recursos Always Free sem custo e libera os 
 oci limits value list --compartment-id $OCI_TENANCY --service-name vcn --all --query "data[?contains(name,'nat')]" --output table
 ```
 
-### Chave SSH
+### Chave SSH (opcional)
 
-SSH nos nodes é opcional: o cluster é administrado com `kubectl`. Se quiser liberar, a chave precisa estar **no Cloud Shell**, porque é lá que o assistente lê o arquivo; uma chave gerada no seu computador não serve, a menos que você copie o `.pub` para o Cloud Shell. O assistente oferece gerar a chave automaticamente. Para gerar manualmente:
+A chave **não é requisito do deployment**: o cluster é administrado com `kubectl`, e o node pool é criado sem chave quando você não libera SSH. Se liberar, cada implantação tem o próprio par de chaves RSA, guardado **fora do repositório**, na pasta `auth`:
+
+```
+~/.oke-foundation/auth/<implantação>/
+├── id_rsa       chave privada: fica só aqui (permissão 600)
+└── id_rsa.pub   chave pública: vai para os nodes
+```
+
+- O assistente gera o par quando você responde "s" em "Liberar SSH nos worker nodes?". A pasta tem permissão 700 (só o seu usuário entra).
+- O `oke-foundation.yaml` só aponta para o arquivo público (`ssh_public_key_file`); a chave privada nunca é copiada para o YAML nem enviada à OCI.
+- Depois do `apply`, o comando `output` mostra o `ssh -i ...` pronto para usar.
+- O `destroy` **não apaga** a chave; ele mostra o comando para apagar, se você não for mais usá-la.
+
+Para gerar manualmente (troque `oke-dev` pelo nome da implantação):
 
 ```bash
-ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa -N ""
+mkdir -p -m 700 ~/.oke-foundation/auth/oke-dev && ssh-keygen -t rsa -b 4096 -N "" -C oke-foundation-oke-dev -f ~/.oke-foundation/auth/oke-dev/id_rsa
 ```
+
+Para usar uma chave que você já tem, informe o caminho do `.pub` quando o assistente pedir, ou no YAML: `ssh_public_key_file: ~/.ssh/minha_chave.pub`.
+
+**Guarde uma cópia da chave privada.** O Cloud Shell apaga a pasta pessoal após cerca de 6 meses sem uso. Sem a chave privada, não dá para entrar nos nodes por SSH; nesse caso, gere uma chave nova e rode `apply`, que troca a chave com a substituição gradual dos nodes.
 
 Os nodes ficam numa subnet privada: o acesso SSH vem de dentro da VCN (rede privada do Cloud Shell ou bastion). Por isso, o assistente sugere o CIDR da VCN, e não o seu IP.
 
@@ -187,10 +204,11 @@ A ferramenta não grava credenciais: usa a sessão do Cloud Shell ou do OCI CLI.
 | --- | --- |
 | `oke-foundation.yaml` (ou o nome que você escolher) | OCIDs de compartments, VCNs e subnets; CIDRs liberados; chave SSH **pública** |
 | `.oke-foundation/<implantação>.json` | OCIDs de todos os recursos criados |
+| `~/.oke-foundation/auth/<implantação>/id_rsa` | chave SSH **privada** dos nodes (só se você liberou SSH) |
 
 Esses arquivos são gravados com permissão só para o seu usuário (600). Se forem gravados dentro de um repositório Git sem estar no `.gitignore`, a ferramenta avisa. O `.gitignore` deste repositório já ignora esses arquivos, chaves (`*.pem`, `id_rsa*`, `.oci/`) e kubeconfig.
 
-A chave privada SSH gerada pelo assistente fica só em `~/.ssh/id_rsa`, no Cloud Shell, sem senha. Não a copie para repositórios nem a compartilhe.
+A chave privada SSH gerada pelo assistente fica só em `~/.oke-foundation/auth/<implantação>/`, no Cloud Shell, sem senha. Não a copie para repositórios nem a compartilhe; o `.gitignore` também ignora qualquer pasta `auth/` copiada por engano para o repositório.
 
 ## Problemas comuns
 

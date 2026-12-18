@@ -9,7 +9,7 @@ import sys
 import time
 from typing import Callable, List, Optional
 
-from . import __version__, auth, discovery, executor, limits
+from . import __version__, auth, discovery, executor, keys, limits
 from . import config as C
 from . import desired as D
 from . import planner as P
@@ -319,6 +319,10 @@ def cmd_destroy(args, factory) -> int:
     if os.path.exists(_state_path(cfg)):
         os.remove(_state_path(cfg))
     print("\nRemoção concluída.")
+    key_dir = keys.auth_dir(cfg.deployment)
+    if os.path.isdir(os.path.expanduser(key_dir)):
+        print(f"A chave SSH desta implantação continua em {key_dir}/ (não é apagada automaticamente).")
+        print(f"Se não for mais usar: rm -r {key_dir}")
     return EXIT_OK
 
 

@@ -191,32 +191,30 @@ def test_nat_limit_zero_suggests_no_egress(gw, tmp_path, monkeypatch, capsys):
     assert data["access"]["workers_internet_egress"] is False
 
 
-def test_ssh_key_is_generated_when_missing(gw, tmp_path, monkeypatch, capsys):
-    from oke_foundation import wizard
+def test_ssh_key_generated_in_auth_folder(gw, tmp_path, monkeypatch, capsys):
+    import os
+    import shutil
+    import stat
 
+    import pytest
+
+    if not shutil.which("ssh-keygen"):
+        pytest.skip("ssh-keygen não instalado")
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    generated = []
-
-    def fake_keygen(path):
-        full = home / ".ssh" / "id_rsa"
-        full.parent.mkdir()
-        full.write_text("PRIVADA")
-        (home / ".ssh" / "id_rsa.pub").write_text("ssh-rsa AAAAteste cloudshell\n")
-        generated.append(path)
-
-    monkeypatch.setattr(wizard, "generate_ssh_key", fake_keygen)
     answers = DEFAULTS_NEW_VCN[:15] + ["s", "", "", ""] + DEFAULTS_NEW_VCN[16:] + ["n"]
     code, out, data = run_wizard(gw, answers, tmp_path, monkeypatch, capsys)
     assert code == 0, out
-    assert generated == ["~/.ssh/id_rsa"]
+    folder = home / ".oke-foundation" / "auth" / "oke-dev"
+    assert stat.S_IMODE(os.stat(folder).st_mode) == 0o700
+    assert stat.S_IMODE(os.stat(folder / "id_rsa").st_mode) == 0o600
     assert data["access"]["worker_ssh_allowed_cidrs"] == ["10.0.0.0/16"], "sugere o CIDR da VCN"
-    assert data["node_pools"]["np1"]["ssh_public_key"] == "ssh-rsa AAAAteste cloudshell"
+    pool = data["node_pools"]["np1"]
+    assert pool["ssh_public_key_file"] == "~/.oke-foundation/auth/oke-dev/id_rsa.pub"
+    assert "ssh_public_key" not in pool, "o YAML referencia o arquivo, sem copiar a chave"
+    cfg = C.from_dict(data)
+    assert cfg.node_pools["np1"].ssh_public_key.startswith("ssh-rsa ")
+    assert "oke-foundation-oke-dev" in cfg.node_pools["np1"].ssh_public_key
+    assert C.validate_static(cfg).errors == []
 
-
-def test_generate_ssh_key_without_ssh_keygen(tmp_path, monkeypatch):
-    from oke_foundation import wizard
-
-    monkeypatch.setattr(wizard.shutil, "which", lambda _: None)
-    assert wizard.generate_ssh_key(str(tmp_path / "k")) == "ssh-keygen não está instalado"
